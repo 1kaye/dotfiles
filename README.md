@@ -1,40 +1,42 @@
-# Dotfiles Arch Linux + Hyprland + Quickshell
+# Arch Linux + Hyprland + Quickshell Dotfiles
 
-Konfigurasi desktop Arch Linux minimalis dan ringan berbasis **Hyprland (Lua config)**, **Quickshell** (`QT_QUICK_BACKEND=software` + tuning `jemalloc`), **foot**, **swaybg**, dan **GNU Stow**.
+Minimalist, lightweight Arch Linux desktop configuration built around **Hyprland (modular Lua)**, **Quickshell** (`QT_QUICK_BACKEND=software` + `jemalloc` tuning), **C helpers** (`musl-gcc`), **foot**, **swaybg**, and **GNU Stow**.
 
 ---
 
-## 1. Struktur Direktori `~/dotfiles`
+## 1. Repository Structure (`~/dotfiles`)
 
 ```text
 ~/dotfiles/
-├── hypr/        # Konfigurasi Hyprland (~/.config/hypr/*.lua)
-├── quickshell/  # Top bar, panel, menu, OSD, notifikasi, polkit, lock, screenshot, screensaver (~/.config/quickshell/)
-├── bin/         # Script utilitas harian (~/.local/bin/*)
-├── foot/        # Konfigurasi terminal foot (~/.config/foot/)
-├── btop/        # Konfigurasi btop (~/.config/btop/btop.conf)
-├── nvim/        # Konfigurasi minimal Neovim (~/.config/nvim/init.lua)
-├── bash/        # Konfigurasi shell Bash (~/.bashrc, ~/.bash_profile)
-├── themes/      # 24 tema warna, wallpaper native JPG, & aset ASCII screensaver (~/.config/desktop/)
-├── systemd/     # User systemd service & override autostart (~/.config/systemd/user/, ~/.config/autostart/)
-├── system/      # Snapshot file level-sistem (/etc, /usr/local, /usr/lib, contoh /boot/limine.conf) — JANGAN di-stow ke ~!
-└── README.md    # Panduan ini
+├── hypr/        # Modular Hyprland Lua config (~/.config/hypr/{apps,lib}/*.lua)
+├── quickshell/  # Pure Quickshell bar, panels, menu, toggle, OSD, notifications, polkit, lock, screensaver (~/.config/quickshell/)
+├── src/         # Static C helpers built with musl-gcc into bin/.local/bin/
+├── bin/         # Compiled helpers & interactive TUI wrappers (~/.local/bin/*)
+├── foot/        # foot terminal config (~/.config/foot/)
+├── btop/        # btop config (~/.config/btop/btop.conf)
+├── nvim/        # Minimal Neovim config (~/.config/nvim/init.lua)
+├── bash/        # Bash config (~/.bashrc, ~/.bash_profile)
+├── themes/      # App color templates & branding (~/.config/desktop/); heavy theme packs are gitignored
+├── systemd/     # User systemd services & autostart overrides (~/.config/systemd/user/, ~/.config/autostart/)
+├── system/      # Root-level config snapshots (/etc, /usr/local, /usr/lib, /boot/limine.conf.example) — NEVER stow to ~!
+├── AGENTS.md    # Repository safety rules and lessons learned
+└── README.md    # This guide
 ```
 
-> **Penting:** Hanya **9 paket user** (`hypr`, `quickshell`, `bin`, `foot`, `btop`, `nvim`, `bash`, `themes`, `systemd`) yang dikelola oleh GNU Stow ke `$HOME`. Folder `system/` dideploy manual memakai `sudo` ke root filesystem (`/`).
+> **Important:** Only the **9 user packages** (`hypr`, `quickshell`, `bin`, `foot`, `btop`, `nvim`, `bash`, `themes`, `systemd`) are stowed into `$HOME`. The `system/` directory is deployed manually with `sudo` to `/`.
 
 ---
 
-## 2. Paket Minimal Arch Linux (Fresh Install)
+## 2. Minimal Arch Linux Packages (Fresh Install)
 
-Install paket dasar yang dibutuhkan sebelum melakukan stow dan deploy:
+Install the base packages before stowing and deploying:
 
 ```bash
 sudo pacman -S --needed \
-  stow git base-devel \
+  stow git base-devel musl \
   hyprland hyprland-guiutils uwsm xdg-desktop-portal-hyprland \
-  quickshell swaybg foot btop \
-  grim slurp satty wl-clipboard cliphist wtype \
+  quickshell sway swaybg foot btop fzf jq \
+  grim slurp satty wl-clipboard wtype \
   cmake ninja layer-shell-qt tesseract tesseract-data-eng \
   snapper btrfs-progs \
   networkmanager bluez bluez-utils pipewire wireplumber pamixer \
@@ -43,90 +45,75 @@ sudo pacman -S --needed \
   ttf-jetbrains-mono-nerd noto-fonts noto-fonts-emoji
 ```
 
+*(Note: `sway` is required by the `desktop-splash` `mkinitcpio` hook for the graphical LUKS unlock prompt in `initramfs`.)*
+
 ---
 
-## 3. Cara Menggunakan GNU Stow
+## 3. Using GNU Stow
 
-GNU Stow membuat symlink rapi dari `~/dotfiles/<paket>/...` ke `$HOME/...` sehingga semua perubahan config selalu tersimpan di satu repositori.
+GNU Stow creates symlinks from `~/dotfiles/<package>/...` into `$HOME/...` so all user configs stay tracked in one repository.
 
-### A. Stow semua paket sekaligus
+### A. Stow all packages
 
 ```bash
 stow --restow --dir="$HOME/dotfiles" --target="$HOME" \
   hypr quickshell bin foot btop nvim bash themes systemd
 ```
 
-### B. Stow per-paket (jika hanya mengubah satu komponen)
+### B. Stow a single package
 
 ```bash
-# Hanya script di ~/.local/bin
 stow --restow --dir="$HOME/dotfiles" --target="$HOME" bin
-
-# Hanya Quickshell
 stow --restow --dir="$HOME/dotfiles" --target="$HOME" quickshell
-
-# Hanya Hyprland
 stow --restow --dir="$HOME/dotfiles" --target="$HOME" hypr
-
-# Paket lain (pilih sesuai kebutuhan)
-stow --restow --dir="$HOME/dotfiles" --target="$HOME" foot
-stow --restow --dir="$HOME/dotfiles" --target="$HOME" bash
-stow --restow --dir="$HOME/dotfiles" --target="$HOME" themes
-stow --restow --dir="$HOME/dotfiles" --target="$HOME" systemd
 ```
 
-### C. Dry-run (simulasi tanpa mengubah file) & Unstow
+### C. Dry-run & Unstow
 
 ```bash
-# Cek symlink apa saja yang akan dibuat/diubah (dry-run, verbose)
+# Preview symlinks without modifying files
 stow -nv --restow --dir="$HOME/dotfiles" --target="$HOME" \
   hypr quickshell bin foot btop nvim bash themes systemd
 
-# Cabut symlink satu paket (misal: foot)
+# Remove symlinks for one package
 stow -D --dir="$HOME/dotfiles" --target="$HOME" foot
 ```
 
-### D. Menangani File Bentrok (Conflict) Secara Aman
+### D. Resolving Conflicts Safely
 
-Jika `stow` menolak karena file lama sudah ada (bukan symlink dari `~/dotfiles`), **backup dulu** sebelum restow:
+If `stow` reports an existing non-symlink file, back it up first before restowing:
 
 ```bash
 mkdir -p "$HOME/dotfiles-backup"
 mv "$HOME/.bashrc" "$HOME/dotfiles-backup/"
-# Ulangi untuk file lain yang dilaporkan bentrok, lalu jalankan stow kembali:
 stow --restow --dir="$HOME/dotfiles" --target="$HOME" bash
 ```
 
-### E. Menambah Script atau Config Baru agar Tetap Terkelola Stow
+### E. Building C Helpers (`src/`)
 
-- **Script baru** (contoh `my-tool`):
-  1. Simpan di `~/dotfiles/bin/.local/bin/my-tool`
-  2. Beri izin eksekusi: `chmod +x ~/dotfiles/bin/.local/bin/my-tool`
-  3. Jalankan: `stow --restow --dir="$HOME/dotfiles" --target="$HOME" bin`
-  4. Otomatis tersedia di `~/.local/bin/my-tool`!
-- **Config baru di paket existing** (misal plugin Quickshell atau file Lua Hyprland): simpan langsung di dalam `~/dotfiles/<paket>/...` lalu jalankan `stow --restow --dir="$HOME/dotfiles" --target="$HOME" <paket>`.
+```bash
+make -C "$HOME/dotfiles/src" all
+stow --restow --dir="$HOME/dotfiles" --target="$HOME" bin
+```
 
 ---
 
-## 4. Cara Deploy Folder `system/` ke Path Sistem
+## 4. Deploying `system/` to System Paths
 
-Folder `~/dotfiles/system/` menyimpan salinan utuh semua konfigurasi root (`/etc`, `/usr/local`, `/usr/lib`, dan contoh `/boot/limine.conf`). Deploy per komponen dengan `sudo`:
+`~/dotfiles/system/` holds snapshots of root-level files (`/etc`, `/usr/local`, `/usr/lib`, and `/boot/limine.conf.example`). Deploy per component with `sudo`:
 
-### A. `greetd`, PAM, dan Quickshell Greeter
+### A. `greetd`, PAM, and Quickshell Greeter
 
 ```bash
 cd "$HOME/dotfiles/system"
 
-# Config greetd & environment sesi
 sudo install -Dm644 etc/greetd/config.toml /etc/greetd/config.toml
 sudo install -Dm644 etc/greetd/arch-session.env /etc/greetd/arch-session.env
 
-# Config PAM (autologin, greeter, dan lockscreen Quickshell)
 sudo install -Dm644 etc/pam.d/arch-login /etc/pam.d/arch-login
 sudo install -Dm644 etc/pam.d/greetd-greeter /etc/pam.d/greetd-greeter
 sudo install -Dm644 etc/pam.d/desktop-lock-password /etc/pam.d/desktop-lock-password
 
-# Greeter Quickshell + helper wait-drm
 sudo mkdir -p /usr/local/share/desktop-greeter
 sudo cp -a usr/local/share/desktop-greeter/. /usr/local/share/desktop-greeter/
 sudo install -Dm755 usr/local/bin/arch-wait-drm /usr/local/bin/arch-wait-drm
@@ -136,7 +123,7 @@ sudo install -Dm644 etc/systemd/system/greetd.service.d/10-wait-drm.conf \
 
 ### B. Shutdown Splash (`arch-shutdown-splash`) & Faster Shutdown
 
-Pada saat reboot/shutdown, monitor eksternal dimatikan langsung (DPMS off + `FBIOBLANK`), sedangkan layar internal laptop (`eDP-1`) menampilkan animasi geometris `KAYE` sekali jalan (*random-once*) lalu menetap ke wordmark statis yang diteruskan mulus oleh `arch-shutdown-splash` tanpa replay.
+During reboot/shutdown, external monitors power off immediately (DPMS off + `FBIOBLANK`), while the internal laptop panel (`eDP-1`) plays a one-shot geometric `KAYE` wordmark animation (`KayeWordmark.qml`) and hands off cleanly to `arch-shutdown-splash`.
 
 ```bash
 cd "$HOME/dotfiles/system"
@@ -160,22 +147,22 @@ sudo install -Dm644 etc/systemd/system.conf.d/faster-shutdown.conf \
   /etc/systemd/system.conf.d/faster-shutdown.conf
 ```
 
-### C. Boot LUKS Splash (tanpa Plymouth), Battery Charge Limit, & `mkinitcpio`
+### C. Boot LUKS Splash (Plymouth-free), Battery Charge Limit, & `mkinitcpio`
 
 ```bash
 cd "$HOME/dotfiles/system"
 
-# Aset Quickshell boot splash (initramfs)
+# Quickshell boot splash assets (initramfs, uses KayeWordmark in Logo.qml)
 sudo mkdir -p /usr/local/share/desktop-boot-splash
 sudo cp -a usr/local/share/desktop-boot-splash/. /usr/local/share/desktop-boot-splash/
 
-# Hook initcpio (desktop-splash & battery-limit)
+# initcpio hooks (desktop-splash & battery-limit)
 sudo install -Dm644 etc/initcpio/install/desktop-splash /etc/initcpio/install/desktop-splash
 sudo install -Dm644 etc/initcpio/hooks/desktop-splash /etc/initcpio/hooks/desktop-splash
 sudo install -Dm644 etc/initcpio/install/battery-limit /etc/initcpio/install/battery-limit
 sudo install -Dm644 etc/initcpio/hooks/battery-limit /etc/initcpio/hooks/battery-limit
 
-# Batas cas baterai 80% (initramfs + udev + resume sleep)
+# 80% battery charge limit (initramfs + udev + sleep resume)
 sudo install -Dm644 etc/battery-charge-limit /etc/battery-charge-limit
 sudo install -Dm755 usr/local/bin/apply-battery-charge-threshold /usr/local/bin/apply-battery-charge-threshold
 sudo install -Dm644 etc/udev/rules.d/99-battery-charge-threshold.rules /etc/udev/rules.d/99-battery-charge-threshold.rules
@@ -186,12 +173,12 @@ sudo install -Dm644 etc/pacman.d/hooks/90-boot-splash.hook /etc/pacman.d/hooks/9
 sudo install -Dm644 etc/mkinitcpio.conf /etc/mkinitcpio.conf
 sudo install -Dm644 etc/mkinitcpio.d/linux.preset /etc/mkinitcpio.d/linux.preset
 
-# Rebuild initramfs (default dengan splash + fallback teks)
+# Rebuild initramfs (default with splash + text fallback)
 sudo mkinitcpio -P
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-### D. `logind` (Suspend Lock Delay), `sysctl` (Quiet Printk), & Timed Passwordless `sudo`
+### D. `logind`, `sysctl`, & Timed Passwordless `sudo`
 
 ```bash
 cd "$HOME/dotfiles/system"
@@ -202,118 +189,114 @@ sudo install -Dm644 etc/sysctl.d/20-quiet-printk.conf \
   /etc/sysctl.d/20-quiet-printk.conf
 sudo sysctl --system
 
-# Umpan balik bintang password sudo + helper timed passwordless sudo (NOTAFTER + auto-expire)
 visudo -cf etc/sudoers.d/10-pwfeedback \
   && sudo install -Dm440 etc/sudoers.d/10-pwfeedback /etc/sudoers.d/10-pwfeedback
 sudo install -Dm755 usr/local/bin/desktop-sudo-passwordless /usr/local/bin/desktop-sudo-passwordless
 sudo install -Dm644 etc/tmpfiles.d/desktop-nopasswd-sudo.conf /etc/tmpfiles.d/desktop-nopasswd-sudo.conf
 ```
 
-> **Penggunaan Timed Passwordless Sudo:** Defaultnya `sudo` selalu meminta password. Untuk mengaktifkan sementara (15m / 30m / 1h / 1d / permanen), klik ikon **`󰟵`** yang muncul saat hover di sebelah **Night Light** pada top bar, lewat `Super + Space` → `Toggle` → `Passwordless Sudo`, atau jalankan `sudo-passwordless 15` di terminal. Saat aktif, ikon **`󰟵`** menyala merah di top bar (klik sekali untuk menonaktifkan lebih awal; jika berdurasi, otomatis mati saat waktu habis maupun setelah reboot).
+> **Timed Passwordless Sudo:** By default `sudo` always prompts for a password. Toggle temporary access (`15m` / `30m` / `1h` / `1d` / `permanent`) via the `Toggle` plugin (`Super + Ctrl + O`), the **`󰟵`** bar indicator, or `sudo-passwordless 15`.
 
-### E. Bootloader Limine (`/boot/limine.conf`)
+### E. Limine Bootloader (`/boot/limine.conf`)
 
-Konfigurasi memakai `timeout: 0` + `quiet: yes` agar langsung boot ke Arch tanpa menampilkan menu dan tanpa teks terminal (tahan `Shift`/`Space`/`Esc` saat boot untuk membuka menu dan memilih **Fallback — Text Mode**).
-
-1. Cek `PARTUUID` partisi LUKS root terlebih dahulu:
+1. Check your LUKS root partition `PARTUUID`:
    ```bash
    sudo blkid
    ```
-2. Salin template `~/dotfiles/system/boot/limine.conf.example` ke `/boot/limine.conf` dan ganti `<LUKS-PARTUUID>`:
+2. Copy `~/dotfiles/system/boot/limine.conf.example` to `/boot/limine.conf` and replace `<LUKS-PARTUUID>`:
    ```bash
    sudo install -Dm600 "$HOME/dotfiles/system/boot/limine.conf.example" /boot/limine.conf
    sudo $EDITOR /boot/limine.conf
    ```
 
-### F. Snapper Root Snapshots (Hanya saat `pacman -Syu`, Maks 3 Snapshot)
-
-Snapshot root Btrfs dibuat **hanya sebelum full system upgrade (`pacman -Syu`)**, bukan setiap `pacman -S <paket>`, dan dibatasi ketat maksimal **3 snapshot** (tanpa timeline per jam/hari):
+### F. Snapper Root Snapshots (`pacman -Syu` only, max 3)
 
 ```bash
 cd "$HOME/dotfiles/system"
 
-# Konfigurasi Snapper root (NUMBER_LIMIT=3, TIMELINE_CREATE=no)
 sudo install -Dm640 etc/snapper/configs/root /etc/snapper/configs/root
 sudo install -Dm644 etc/conf.d/snapper /etc/conf.d/snapper
 sudo systemctl disable --now snapper-timeline.timer 2>/dev/null || true
 sudo systemctl enable --now snapper-cleanup.timer
 
-# Pacman PreTransaction hook khusus pacman -Syu
 sudo install -Dm755 usr/local/bin/desktop-pacman-snapshot /usr/local/bin/desktop-pacman-snapshot
 sudo install -Dm644 etc/pacman.d/hooks/05-snapper-sysupgrade.hook \
   /etc/pacman.d/hooks/05-snapper-sysupgrade.hook
 ```
 
-Gunakan perintah `snapshots list` / `snapshots create` / `snapshots cleanup` / `snapshots delete <nomor>` untuk mengelola snapshot dari terminal.
-
-### G. Aktifkan Service Systemd
+### G. Enable Systemd Services
 
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable greetd.service arch-shutdown-splash.service \
   NetworkManager.service bluetooth.service upower.service power-profiles-daemon.service
 
-# User service (kunci layar otomatis sebelum suspend/lid-close)
 systemctl --user daemon-reload
-systemctl --user enable --now desktop-sleep-lock.service
+systemctl --user enable --now desktop-sleep-lock.service desktop-monitor-watch.service
 ```
 
-### H. Langkah Rollback Aman
+### H. Safe Rollback
 
-- **Boot gagal / splash bermasalah:** Pada menu Limine, pilih **`Arch Linux (Fallback — Text Mode)`** (memakai `initramfs-linux-fallback.img` + `loglevel=3`). Setelah masuk shell, hapus `desktop-splash` dari baris `HOOKS=` di `/etc/mkinitcpio.conf` lalu jalankan `sudo mkinitcpio -P`.
-- **Matikan shutdown splash:** `sudo systemctl disable --now arch-shutdown-splash.service` dan hapus drop-in `*-shutdown-splash.conf`, lalu `sudo systemctl daemon-reload`.
-- **Matikan batas baterai 80%:** `battery-limit off` atau hapus `/etc/udev/rules.d/99-battery-charge-threshold.rules` dan `/usr/lib/systemd/system-sleep/battery-charge-threshold`.
+- **Boot splash issue:** Select **`Arch Linux (Fallback — Text Mode)`** in Limine, remove `desktop-splash` from `HOOKS=` in `/etc/mkinitcpio.conf`, and run `sudo mkinitcpio -P`.
+- **Disable shutdown splash:** `sudo systemctl disable --now arch-shutdown-splash.service` and remove `*-shutdown-splash.conf` drop-ins, then `sudo systemctl daemon-reload`.
+- **Disable 80% battery limit:** Run `battery-limit off` or remove `/etc/udev/rules.d/99-battery-charge-threshold.rules` and `/usr/lib/systemd/system-sleep/battery-charge-threshold`.
 
 ---
 
-## 5. Panduan Harian: Tema, Screensaver, & Shortcut
+## 5. Daily Usage: Themes, Screensaver, & Keybindings
 
-### Tema & Wallpaper
+### Themes, Fonts, & Wallpapers
 
-- **Ganti tema langsung (live reload bar, foot, btop, Hyprland, GTK, & wallpaper):**
+- **Switch theme (live reload for bar, foot, btop, Hyprland, GTK, Brave policy, & wallpaper):**
   ```bash
   theme-set nord
   theme-set tokyo-night
   ```
-- **Ganti wallpaper:**
+- **Switch wallpaper (with expanding-box transition):**
   ```bash
-  theme-bg-next                     # Ganti ke wallpaper berikutnya di tema aktif
-  theme-bg-set /path/ke/gambar.jpg  # Pakai gambar kustom & ingat untuk tema aktif
-  theme-bg-set --restore            # Pulihkan wallpaper tema aktif (dipanggil otomatis saat login)
+  theme-bg-set /path/to/image.jpg   # Set custom wallpaper & remember per theme
+  theme-bg-set --restore            # Restore active theme wallpaper
   ```
-- **Install tema baru** (format folder `colors.toml` + `backgrounds/`):
+- **Switch monospace font (live reload in Quickshell & new foot windows):**
   ```bash
-  theme-install /path/atau/url-git-tema
+  desktop-font list
+  desktop-font set "JetBrainsMono Nerd Font"
   ```
-
-### Screensaver (`KAYE` ASCII)
-
-- Aset ASCII tersimpan di `~/dotfiles/themes/.config/desktop/branding/screensaver.txt` (otomatis ter-stow ke `~/.config/desktop/branding/screensaver.txt`).
-- Mengikuti palet warna tema aktif secara otomatis (`colors.toml`) dengan 6 efek animasi (`beams`, `decrypt`, `rain`, `waves`, `slide`, `print`).
-- Otomatis aktif setelah **150 detik** idle (sebelum auto-lock di **300 detik**), dapat diubah di `~/dotfiles/quickshell/.config/quickshell/config/shell.json` (`idle.screensaver` & `idle.lock`). Tidak aktif bila **Stay Awake** menyala atau ada aplikasi yang menahan `org.freedesktop.ScreenSaver` (mis. video fullscreen).
-- Perintah manual:
+- **Install a theme** (`colors.toml` + `backgrounds/`):
   ```bash
-  screensaver                  # Jalankan mode auto-cycle di semua monitor
-  screensaver --effect decrypt # Jalankan 1 efek spesifik
-  screensaver --stop           # Hentikan screensaver yang sedang berjalan
+  theme-install /path/or/git-url
   ```
 
-### Shortcut Penting Hyprland
+### Screensaver & Lock Screen (`KAYE` Geometric Wordmark)
 
-| Shortcut | Fungsi |
+- Powered by **`KayeWordmark`** (`Canvas.Image`, software-renderer safe) in `quickshell/.config/quickshell/screensaver/shell.qml` and `plugins/lock/LockView.qml`.
+- Cycles across **9 geometric animations** (`k_to_kaye`, `stencil`, `wire_scan`, `shutter`, `cascade`, `decrypt`, `glitch`, `radar`, `echo`) and **5 layouts** (`wordmark`, `monolith`, `totem`, `hud`, `matrix`), synced across all monitors on the lock screen (with a 30s lock-screen idle blank).
+- Auto-starts after **150s** idle (before auto-lock at **300s**), configured in `quickshell/.config/quickshell/user-shell.json`.
+- Manual CLI:
+  ```bash
+  screensaver                  # Random auto-cycling wordmark across all monitors
+  screensaver --effect radar   # Run a specific animation mode
+  screensaver --stop           # Stop running screensaver
+  ```
+
+### Key Hyprland Shortcuts
+
+| Shortcut | Action |
 | :--- | :--- |
-| `Super + Space` | Menu utama (Apps, Appearance, Capture, Toggle, System) |
-| `Super + Alt + Space` | App launcher cepat |
-| `Super + K` | Daftar seluruh keybinding interaktif |
-| `Super + Escape` | Menu System (Screensaver, Lock, Suspend, Logout, Reboot, Shutdown) |
-| `Super + Ctrl + T` / `Super + Shift + Ctrl + Space` | Theme Picker |
-| `Super + Ctrl + W` | Wallpaper / Background Picker |
-| `Super + Ctrl + Space` | Next Background (`theme-bg-next`) |
-| `Super + Alt + L` | Jalankan Screensaver |
+| `Super + Space` | Main menu (`Apps`, `Appearance`, `Capture`, `Setup`, `Install`, `Remove`, `Update`, `Keybindings`, `System`) |
+| `Super + Alt + Space` | App launcher (`Apps`) |
+| `Super + Ctrl + O` | Toggle plugin (`Night Light`, `Stay Awake`, `DND`, `Top Bar`, `Gaps`, `Transparency`, `Passwordless Sudo`) |
+| `Super + Ctrl + S` | Setup menu (`Power Profile`, `DNS`, `Battery Limit`, `Git`, `Config`) |
+| `Super + Ctrl + Alt + I` | Install menu (`Package`, `AUR`, `Development`, `Web App`, `TUI`, `Theme`) |
+| `Super + K` | Interactive keybindings viewer |
+| `Super + Escape` | System menu (`Screensaver`, `Lock`, `Suspend`, `Logout`, `Reboot`, `Shutdown`) |
+| `Super + Ctrl + T` / `Super + Shift + Ctrl + Space` | Theme picker |
+| `Super + Ctrl + W` | Wallpaper / Background picker |
+| `Super + Alt + L` | Launch Screensaver |
 | `Super + Ctrl + L` | Lock screen |
-| `Print` / `Super + Ctrl + Alt + C` | Screenshot & editor anotasi inline (`desktop-snap`) |
+| `Print` / `Super + Ctrl + Alt + C` | Screenshot & inline annotation (`desktop-snap`) |
 | `Super + Ctrl + V` | Clipboard manager |
 | `Super + Ctrl + E` | Emoji picker |
-| `Super + Ctrl + A / B / N / P / D` | Panel Audio / Bluetooth / Network / Power / Display |
-| `Super + ,` / `Super + Shift + ,` | Aksi notifikasi terakhir / Dismiss semua notifikasi |
+| `Super + Ctrl + A / B / N / P / D` | Audio / Bluetooth / Network / Power / Display panels |
+| `Super + ,` / `Super + Shift + ,` | Act on last notification / Dismiss all |
 | `Super + Ctrl + Alt + ,` | Toggle Do Not Disturb (DND) |
