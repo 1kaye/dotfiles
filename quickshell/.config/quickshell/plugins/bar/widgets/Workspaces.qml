@@ -261,8 +261,8 @@ BarWidget {
   property bool modeStale: false
 
   function modeGlyph(mode) {
-    if (mode === "scrolling") return "󰝥"
-    return "󱓻"
+    if (mode === "scrolling") return "s"
+    return "t"
   }
 
   // A layout only changes through the layout commands, which ask for a refresh,
@@ -436,17 +436,19 @@ BarWidget {
     function refresh(): void { root.broadcast("refresh") }
   }
 
-  readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
+readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
 
   implicitWidth: grid.implicitWidth + trailingGap
   implicitHeight: grid.implicitHeight
 
   GridLayout {
     id: grid
+    readonly property color fgColor: root.bar ? root.bar.barForeground : "#ffffff"
+
     anchors.fill: parent
     anchors.rightMargin: root.trailingGap
-    columns: root.vertical ? 1 : root.workspaceIds().length
-    columnSpacing: root.vertical ? 0 : Style.space(1)
+    columns: root.vertical ? 1 : (root.workspaceIds().length + 2)
+    columnSpacing: root.vertical ? 0 : Style.space(2)
     rowSpacing: root.vertical ? Style.space(2) : 0
 
     Repeater {
@@ -454,30 +456,133 @@ BarWidget {
 
       WidgetButton {
         required property int modelData
+        required property int index
 
         readonly property var workspace: root.workspaceById(modelData)
         readonly property bool occupied: workspace !== null && workspace.toplevels.values.length > 0
         readonly property bool shown: root.monitor !== null && root.monitor.activeWorkspace !== null && root.monitor.activeWorkspace.id === modelData
         readonly property int slot: root.slotOf(modelData)
+        readonly property string slotLabel: slot === root.slots ? "0" : String(slot)
         readonly property bool firstGuest: root.blockOf(modelData) !== root.block && index > 0 && root.blockOf(root.workspaceIds()[index - 1]) === root.block
-        required property int index
 
-        // A gap sets visiting workspaces apart from the monitor's own.
+        // Pemisah untuk guest workspace dari monitor lain yang dicabut
         Layout.leftMargin: firstGuest && !root.vertical ? Style.space(6) : 0
         Layout.topMargin: firstGuest && root.vertical ? Style.space(6) : 0
 
         bar: root.bar
-        text: shown ? root.modeGlyph(root.activeMode) : (slot === root.slots ? "0" : String(slot))
-        opacity: occupied || shown ? 1 : 0.5
-        horizontalMargin: 6
-        verticalPadding: 6
-        fixedWidth: root.vertical ? root.barSize : Style.space(20)
+        text: slotLabel
+        active: shown
+        activeColor: grid.fgColor
+        opacity: shown ? 1.0 : (occupied ? 0.85 : 0.35)
+        horizontalMargin: 4
+        verticalPadding: 4
+        fixedWidth: root.vertical ? root.barSize : Style.space(24)
         fixedHeight: root.barSize
+
+        // Pill halus sebagai highlight workspace aktif
+        Rectangle {
+          anchors.centerIn: parent
+          width: root.vertical ? Style.space(20) : Style.space(22)
+          height: Style.space(18)
+          radius: Style.space(4)
+          z: -1
+          color: grid.fgColor
+          opacity: shown ? 0.14 : 0
+          Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        }
+
+        // Indikator bawah: garis tegas saat aktif, titik kecil saat terisi window
+        Rectangle {
+          anchors.horizontalCenter: root.vertical ? undefined : parent.horizontalCenter
+          anchors.bottom: root.vertical ? undefined : parent.bottom
+          anchors.bottomMargin: root.vertical ? 0 : Style.space(1)
+          anchors.verticalCenter: root.vertical ? parent.verticalCenter : undefined
+          anchors.left: root.vertical ? parent.left : undefined
+          anchors.leftMargin: root.vertical ? Style.space(1) : 0
+
+          width: root.vertical
+            ? Math.max(2, Style.space(2))
+            : (shown ? Style.space(12) : (occupied ? Style.space(3) : 0))
+          height: root.vertical
+            ? (shown ? Style.space(12) : (occupied ? Style.space(3) : 0))
+            : Math.max(2, Style.space(2))
+          radius: Style.space(1)
+          color: grid.fgColor
+          opacity: shown ? 1.0 : (occupied ? 0.65 : 0)
+
+          Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+          Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+          Behavior on opacity { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        }
+
         onPressed: function() {
           if (shown) root.cycleLayout()
           else root.focusWorkspace(modelData)
         }
         onWheelMoved: function(delta) { root.scrollWorkspaces(delta) }
+      }
+    }
+
+    // Pemisah tipis antara angka workspace dan indikator layout
+    Rectangle {
+      Layout.alignment: Qt.AlignCenter
+      Layout.leftMargin: root.vertical ? 0 : Style.space(2)
+      Layout.rightMargin: root.vertical ? 0 : Style.space(2)
+      Layout.topMargin: root.vertical ? Style.space(2) : 0
+      Layout.bottomMargin: root.vertical ? Style.space(2) : 0
+      implicitWidth: root.vertical ? Style.space(10) : 1
+      implicitHeight: root.vertical ? 1 : Style.space(10)
+      color: grid.fgColor
+      opacity: 0.18
+    }
+
+    // Tombol indikator layout (scrolling vs tiling) dengan ikon geometris bawaan
+    Item {
+      id: layoutToggle
+      Layout.alignment: Qt.AlignCenter
+      implicitWidth: root.vertical ? root.barSize : Style.space(22)
+      implicitHeight: root.vertical ? Style.space(22) : root.barSize
+
+      Rectangle {
+        anchors.centerIn: parent
+        width: Style.space(20)
+        height: Style.space(18)
+        radius: Style.space(4)
+        color: grid.fgColor
+        opacity: layoutMouse.containsMouse ? 0.16 : 0.07
+        Behavior on opacity { NumberAnimation { duration: 120 } }
+      }
+
+      // Ikon scrolling layout (kolom tengah + sisi kiri/kanan)
+      Item {
+        visible: root.activeMode === "scrolling"
+        anchors.centerIn: parent
+        width: 11
+        height: 9
+
+        Rectangle { x: 0; y: 1; width: 2; height: 7; radius: 1; color: grid.fgColor; opacity: 0.45 }
+        Rectangle { x: 3; y: 0; width: 5; height: 9; radius: 1; color: grid.fgColor; opacity: 0.9 }
+        Rectangle { x: 9; y: 1; width: 2; height: 7; radius: 1; color: grid.fgColor; opacity: 0.45 }
+      }
+
+      // Ikon tiling layout (master-stack)
+      Item {
+        visible: root.activeMode !== "scrolling"
+        anchors.centerIn: parent
+        width: 10
+        height: 9
+
+        Rectangle { x: 0; y: 0; width: 4; height: 9; radius: 1; color: grid.fgColor; opacity: 0.9 }
+        Rectangle { x: 6; y: 0; width: 4; height: 4; radius: 1; color: grid.fgColor; opacity: 0.9 }
+        Rectangle { x: 6; y: 5; width: 4; height: 4; radius: 1; color: grid.fgColor; opacity: 0.55 }
+      }
+
+      MouseArea {
+        id: layoutMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.cycleLayout()
       }
     }
   }

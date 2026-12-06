@@ -101,6 +101,7 @@ WidgetButton {
         visible: root.iconComponent !== null
         sourceComponent: root.iconComponent
         sourceSize: root.opticalSize
+        targetSize: root.iconSize
       }
 
       Rectangle {

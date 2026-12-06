@@ -14,11 +14,13 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
+    iconSize: Math.max(8, Math.round(Style.bar.iconSize * 0.76))
     iconComponent: Component {
       // Crisp kaye.svg K mark (glyph 20..108 normalized to 0..88) rendered via
       // QtQuick.Shapes PathSvg so it stays sharp at every scale and tracks
       // dark/light theme barForeground automatically.
       Item {
+        id: kWrap
         width: Style.bar.iconSize
         height: Style.bar.iconSize
 
@@ -29,7 +31,7 @@ BarWidget {
             fillColor: button.active && button.useActiveColor ? button.activeColor : button.foreground
             strokeColor: "transparent"
             fillRule: ShapePath.OddEvenFill
-            scale: Qt.size(parent.width / 88.0, parent.height / 88.0)
+            scale: Qt.size(kWrap.width / 88.0, kWrap.height / 88.0)
 
             PathSvg {
               path: "M0 0 H15 V88 H0 Z M68 0 H88 L44 44 L88 88 H68 L24 44 Z"

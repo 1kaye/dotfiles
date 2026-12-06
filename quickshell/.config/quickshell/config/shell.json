@@ -10,9 +10,6 @@
     "layout": {
       "left": [
         {
-          "id": "desktop.menu"
-        },
-        {
           "id": "desktop.workspaces"
         }
       ],

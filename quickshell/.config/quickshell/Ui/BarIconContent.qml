@@ -6,9 +6,10 @@ Item {
 
   property Component sourceComponent: null
   property real sourceSize: Style.bar.iconCanvas
+  property real targetSize: Style.bar.iconSize
   readonly property rect sourceBounds: bounds.mappedBounds
   readonly property real contentScale: sourceBounds.width > 0 && sourceBounds.height > 0
-    ? Style.bar.iconSize / Math.max(sourceBounds.width, sourceBounds.height) : 1
+    ? root.targetSize / Math.max(sourceBounds.width, sourceBounds.height) : 1
   readonly property real paintedWidth: sourceBounds.width * contentScale
   readonly property real paintedHeight: sourceBounds.height * contentScale
   readonly property real centerErrorX: content.x + (sourceBounds.x + sourceBounds.width / 2) * contentScale - width / 2

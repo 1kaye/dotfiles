@@ -6,12 +6,9 @@
   },
   "bar": {
     "position": "top",
-    "background": "none",
+    "background": "opaque",
     "layout": {
       "left": [
-        {
-          "id": "desktop.menu"
-        },
         {
           "id": "desktop.workspaces"
         }

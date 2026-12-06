@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v qs >/dev/null 2>&1; then
+  echo "qs (quickshell) is not installed." >&2
+  exit 1
+fi
+
+if pgrep -x qs >/dev/null 2>&1; then
+  pkill -x qs || true
+  for _ in $(seq 1 20); do
+    if ! pgrep -x qs >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.1
+  done
+  if pgrep -x qs >/dev/null 2>&1; then
+    pkill -9 -x qs || true
+    sleep 0.1
+  fi
+fi
+
+export QT_QUICK_BACKEND=software
+export MALLOC_CONF="narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never"
+
+if command -v uwsm-app >/dev/null 2>&1; then
+  uwsm-app -a qs -- qs -d
+else
+  qs -d
+fi
