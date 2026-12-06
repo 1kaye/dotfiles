@@ -208,12 +208,12 @@ PanelWindow {
     }
   }
 
-  // Smooth 300x10 progress bar shown after Enter while unlocking & booting.
+  // Sharp 300x10 progress bar shown after Enter while unlocking & booting.
   Rectangle {
     visible: window.shell.phase === "progress"
     width: 300
     height: 10
-    radius: 5
+    radius: 0
     x: (parent.width - width) / 2
     y: field.y + (field.height - height) / 2
     color: Qt.tint(window.colors.background, Qt.alpha(window.colors.foreground, 0.12))
@@ -221,8 +221,8 @@ PanelWindow {
     Rectangle {
       width: Math.max(1, Math.round(parent.width * window.shell.progress))
       height: parent.height
-      radius: parent.radius
-      color: window.colors.accent
+      radius: 0
+      color: "#ffffff"
     }
   }
 

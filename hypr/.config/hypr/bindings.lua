@@ -177,6 +177,7 @@ bind("SUPER + PRINT", "Color picker", "color-picker")
 
 bind("SUPER + CTRL + L", "Lock system", "lock-screen")
 bind("SUPER + ALT + L", "Screensaver", "screensaver")
+bind("SUPER + CTRL + DELETE", "Toggle laptop monitor", actions.toggle_laptop_monitor, { locked = true })
 bind("switch:on:Lid Switch", nil, "lid-close", { locked = true })
 bind("SUPER + CTRL + I", "Toggle locking on idle", "toggle-idle")
 bind("SUPER + CTRL + ALT + N", "Toggle nightlight", "toggle-nightlight")

@@ -1,6 +1,6 @@
 # Arch Linux + Hyprland + Quickshell Dotfiles
 
-Minimalist, lightweight Arch Linux desktop configuration built around **Hyprland (modular Lua)**, **Quickshell** (`QT_QUICK_BACKEND=software` + `jemalloc` tuning), **C helpers** (`musl-gcc`), **foot**, **swaybg**, and **GNU Stow**.
+Minimalist, lightweight Arch Linux desktop configuration built around **Hyprland (modular Lua)**, **Quickshell** (`jemalloc` tuning), **C helpers** (`musl-gcc`), **foot**, **swaybg**, and **GNU Stow**.
 
 ---
 

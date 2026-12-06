@@ -71,6 +71,40 @@ end
 desktop.bind_expressions[desktop.zoom_in] = "desktop.zoom_in"
 desktop.bind_expressions[desktop.zoom_reset] = "desktop.zoom_reset"
 
+desktop.toggle_laptop_monitor = function()
+  local internal = nil
+  local has_other = false
+  for _, monitor in ipairs(hl.get_monitors() or {}) do
+    if monitor.name and monitor.name ~= "FALLBACK" then
+      if not internal and (monitor.name:match("^eDP") or monitor.name:match("^LVDS") or monitor.name:match("^DSI")) then
+        internal = monitor
+      else
+        has_other = true
+      end
+    end
+  end
+
+  if internal then
+    if not has_other then
+      hl.exec_cmd('notify-send -u low "Laptop Display" "No external display connected"')
+      return
+    end
+    hl.monitor({ output = internal.name, disabled = true })
+    if desktop.monitor_settings and desktop.monitor_settings.update_gdk_scale then
+      desktop.monitor_settings.update_gdk_scale()
+    end
+    hl.exec_cmd('notify-send -u low "Laptop Display" "Disabled"')
+  elseif desktop.monitor_settings and desktop.monitor_settings.apply then
+    desktop.monitor_settings.apply()
+    hl.exec_cmd('notify-send -u low "Laptop Display" "Enabled"')
+  else
+    hl.monitor({ output = "eDP-1", disabled = false, mode = "preferred", position = "auto", scale = "auto" })
+    hl.exec_cmd('notify-send -u low "Laptop Display" "Enabled"')
+  end
+end
+
+desktop.bind_expressions[desktop.toggle_laptop_monitor] = "desktop.toggle_laptop_monitor"
+
 return {
   launch_terminal = launch_terminal,
   send_shortcut_once = send_shortcut_once,
@@ -82,4 +116,5 @@ return {
   universal_cut = desktop.universal_cut,
   zoom_in = desktop.zoom_in,
   zoom_reset = desktop.zoom_reset,
+  toggle_laptop_monitor = desktop.toggle_laptop_monitor,
 }

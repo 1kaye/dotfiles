@@ -5,7 +5,7 @@ hl.on("hyprland.start", function()
   hl.exec_cmd("dbus-update-activation-environment --systemd --all")
 
   -- Launch Quickshell top bar, panels, menus, polkit, notifications, lock, and idle.
-  hl.exec_cmd("command -v qs >/dev/null 2>&1 && uwsm-app -a qs -- env QT_QUICK_BACKEND=software MALLOC_CONF=narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never qs")
+  hl.exec_cmd("command -v qs >/dev/null 2>&1 && uwsm-app -a qs -- env MALLOC_CONF=narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never qs")
 
   -- Restore current theme wallpaper via swaybg.
   hl.exec_cmd("command -v theme-bg-set >/dev/null 2>&1 && theme-bg-set --restore")

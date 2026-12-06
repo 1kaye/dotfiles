@@ -9,9 +9,9 @@ Rules and lessons learned from real breakages in this repository. Follow these s
 - **Only use QML modules bundled by `/etc/initcpio/install/desktop-splash`** (`QtQuick`, `QtQuick/Shapes`, `Quickshell`, `Quickshell/Wayland`, `Quickshell/I3`, `Quickshell/Io`). Do not import `QtQuick.Controls` or `QtQuick.Layouts` in boot-splash QML.
 - **Test before running `mkinitcpio -P`**: run `/usr/lib/qt6/bin/qmllint` on `/usr/local/share/desktop-boot-splash/Splash.qml` and `Logo.qml` and ensure 0 errors.
 
-## 2. Quickshell (`QT_QUICK_BACKEND=software`)
-- **Use `Canvas.Image`, never `Canvas.FramebufferObject`** in `Canvas` items (`KayeWordmark.qml`, `screensaver/shell.qml`). Quickshell runs with `QT_QUICK_BACKEND=software`.
-- **Keep corners sharp (`radius: 0`)** when `Style.cornerRadius === 0`; avoid `scale` animations on small circles or `antialiasing: true` hacks that artifact in software rendering.
+## 2. Quickshell
+- **Use `Canvas.Image`, never `Canvas.FramebufferObject`** in `Canvas` items (`KayeWordmark.qml`, `screensaver/shell.qml`) so `Canvas` stays portable across backends.
+- **Keep corners sharp (`radius: 0`)** when `Style.cornerRadius === 0`.
 - **IPC targets called in-process via `IpcRegistry.call(...)` must use `ShellIpc`**, not raw `IpcHandler`.
 - **Call binaries from `PATH`**, not `root.shellRootPath + "/bin/..."` — all compiled helpers live in `~/.local/bin/` (via `bin/.local/bin/`).
 

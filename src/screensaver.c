@@ -90,7 +90,6 @@ int main(int argc, char **argv) {
 
   if (find_or_kill_screensaver(false)) return 0;
 
-  setenv("QT_QUICK_BACKEND", "software", 1);
   setenv("MALLOC_CONF",
          "narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never",
          1);

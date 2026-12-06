@@ -484,7 +484,7 @@ readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
           anchors.centerIn: parent
           width: root.vertical ? Style.space(20) : Style.space(22)
           height: Style.space(18)
-          radius: Style.space(4)
+          radius: Style.cornerRadius
           z: -1
           color: grid.fgColor
           opacity: shown ? 0.14 : 0
@@ -495,18 +495,18 @@ readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
         Rectangle {
           anchors.horizontalCenter: root.vertical ? undefined : parent.horizontalCenter
           anchors.bottom: root.vertical ? undefined : parent.bottom
-          anchors.bottomMargin: root.vertical ? 0 : Style.space(1)
+          anchors.bottomMargin: root.vertical ? 0 : Style.space(2)
           anchors.verticalCenter: root.vertical ? parent.verticalCenter : undefined
           anchors.left: root.vertical ? parent.left : undefined
-          anchors.leftMargin: root.vertical ? Style.space(1) : 0
+          anchors.leftMargin: root.vertical ? Style.space(2) : 0
 
           width: root.vertical
             ? Math.max(2, Style.space(2))
-            : (shown ? Style.space(12) : (occupied ? Style.space(3) : 0))
+            : (shown ? Style.space(12) : (occupied ? Style.space(4) : 0))
           height: root.vertical
-            ? (shown ? Style.space(12) : (occupied ? Style.space(3) : 0))
+            ? (shown ? Style.space(12) : (occupied ? Style.space(4) : 0))
             : Math.max(2, Style.space(2))
-          radius: Style.space(1)
+          radius: 0
           color: grid.fgColor
           opacity: shown ? 1.0 : (occupied ? 0.65 : 0)
 
@@ -547,7 +547,7 @@ readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
         anchors.centerIn: parent
         width: Style.space(20)
         height: Style.space(18)
-        radius: Style.space(4)
+        radius: Style.cornerRadius
         color: grid.fgColor
         opacity: layoutMouse.containsMouse ? 0.16 : 0.07
         Behavior on opacity { NumberAnimation { duration: 120 } }
@@ -557,12 +557,12 @@ readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
       Item {
         visible: root.activeMode === "scrolling"
         anchors.centerIn: parent
-        width: 11
-        height: 9
+        width: 12
+        height: 10
 
-        Rectangle { x: 0; y: 1; width: 2; height: 7; radius: 1; color: grid.fgColor; opacity: 0.45 }
-        Rectangle { x: 3; y: 0; width: 5; height: 9; radius: 1; color: grid.fgColor; opacity: 0.9 }
-        Rectangle { x: 9; y: 1; width: 2; height: 7; radius: 1; color: grid.fgColor; opacity: 0.45 }
+        Rectangle { x: 0; y: 1; width: 2; height: 8; radius: 0; color: grid.fgColor; opacity: 0.45 }
+        Rectangle { x: 4; y: 0; width: 4; height: 10; radius: 0; color: grid.fgColor; opacity: 0.9 }
+        Rectangle { x: 10; y: 1; width: 2; height: 8; radius: 0; color: grid.fgColor; opacity: 0.45 }
       }
 
       // Ikon tiling layout (master-stack)
@@ -570,11 +570,11 @@ readonly property real trailingGap: root.vertical ? 0 : Style.spaceReal(1.5)
         visible: root.activeMode !== "scrolling"
         anchors.centerIn: parent
         width: 10
-        height: 9
+        height: 10
 
-        Rectangle { x: 0; y: 0; width: 4; height: 9; radius: 1; color: grid.fgColor; opacity: 0.9 }
-        Rectangle { x: 6; y: 0; width: 4; height: 4; radius: 1; color: grid.fgColor; opacity: 0.9 }
-        Rectangle { x: 6; y: 5; width: 4; height: 4; radius: 1; color: grid.fgColor; opacity: 0.55 }
+        Rectangle { x: 0; y: 0; width: 4; height: 10; radius: 0; color: grid.fgColor; opacity: 0.9 }
+        Rectangle { x: 6; y: 0; width: 4; height: 4; radius: 0; color: grid.fgColor; opacity: 0.9 }
+        Rectangle { x: 6; y: 6; width: 4; height: 4; radius: 0; color: grid.fgColor; opacity: 0.55 }
       }
 
       MouseArea {

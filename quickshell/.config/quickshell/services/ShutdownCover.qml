@@ -36,12 +36,12 @@ Item {
   }
 
   function pickPreset() {
-    var presets = ["k_to_kaye", "stencil", "wire_scan", "shutter", "cascade", "decrypt", "glitch", "radar", "echo"]
+    var presets = ["k_to_kaye", "stencil", "wire_scan", "shutter", "cascade", "decrypt", "glitch", "radar"]
     return presets[Math.floor(Math.random() * presets.length)]
   }
 
   function durationForPreset(name) {
-    return 1800
+    return 3200
   }
 
   function show() {
@@ -153,6 +153,8 @@ Item {
             renderStyle: "solid"
             fgColor: "#eaeaea"
             bgColor: "transparent"
+            speed: root.animationSpeed
+            loop: false
             running: root.animTriggered
           }
         }

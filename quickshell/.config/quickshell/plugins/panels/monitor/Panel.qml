@@ -463,6 +463,26 @@ Panel {
     root.brightnessLevels = levels
 
     var shape = JSON.stringify(parsed.displays, function(key, value) { return key === "brightness" ? undefined : value })
+    for (var j = 0; j < parsed.displays.length; j++) {
+      var d = parsed.displays[j]
+      if (!d) continue
+      if (root.pendingScaleMonitor === d.name && root.pendingScaleIndex >= 0) {
+        var matchedScaleIdx = Model.matchingScaleIndex(Model.availableScales(root.scalePresets, d.width, d.height), d.scale, d.width, d.height)
+        if (matchedScaleIdx === root.pendingScaleIndex) {
+          root.pendingScaleMonitor = ""
+          root.pendingScaleIndex = -1
+          pendingScaleSettle.stop()
+        }
+      }
+      if (root.pendingResMonitor === d.name && root.pendingResolution !== "" && (d.width + "x" + d.height) === root.pendingResolution) {
+        if (root.pendingRefreshLabel <= 0 || Math.round(Number(d.refreshRate)) === root.pendingRefreshLabel) {
+          root.pendingResMonitor = ""
+          root.pendingResolution = ""
+          root.pendingRefreshLabel = -1
+          pendingResSettle.stop()
+        }
+      }
+    }
     if (shape === root.displaysJson) return
     root.displaysJson = shape
     root.displays = parsed.displays
@@ -528,11 +548,36 @@ Panel {
     }
   }
 
-  function setScale(name, scale) {
+  property string pendingScaleMonitor: ""
+  property int pendingScaleIndex: -1
+  property string pendingResMonitor: ""
+  property string pendingResolution: ""
+  property int pendingRefreshLabel: -1
+
+  function setScale(name, scale, explicitIndex) {
+    var idx = (typeof explicitIndex === "number" && explicitIndex >= 0) ? explicitIndex : -1
+    if (idx < 0 && root.current && root.current.name === name && root.current.scales) {
+      for (var i = 0; i < root.current.scales.length; i++) {
+        if (String(root.current.scales[i]) === String(scale)) {
+          idx = i
+          break
+        }
+      }
+    }
+    if (idx >= 0) {
+      pendingScaleMonitor = name
+      pendingScaleIndex = idx
+      pendingScaleSettle.restart()
+    }
     runAction(["hypr-monitor-scaling", "--monitor", name, scale])
   }
 
   function setResolution(name, resolution) {
+    var parts = String(resolution).split("@")
+    pendingResMonitor = name
+    pendingResolution = parts[0] || ""
+    pendingRefreshLabel = parts.length > 1 ? Math.round(Number(parts[1])) : -1
+    pendingResSettle.restart()
     runAction(["hypr-monitor-resolution", "--monitor", name, resolution])
   }
 
@@ -782,6 +827,25 @@ Panel {
     onTriggered: root.pendingMirror = ""
   }
 
+  Timer {
+    id: pendingScaleSettle
+    interval: 4000
+    onTriggered: {
+      root.pendingScaleMonitor = ""
+      root.pendingScaleIndex = -1
+    }
+  }
+
+  Timer {
+    id: pendingResSettle
+    interval: 4000
+    onTriggered: {
+      root.pendingResMonitor = ""
+      root.pendingResolution = ""
+      root.pendingRefreshLabel = -1
+    }
+  }
+
   Process {
     id: actionProc
     stdout: StdioCollector { waitForEnd: true }
@@ -1001,7 +1065,7 @@ Panel {
                   textFormat: Text.PlainText
                   color: current ? Commons.Color.accent : (hot ? root.bar.foreground : Qt.darker(root.bar.foreground, 1.55))
                   font.family: root.bar.fontFamily
-                  font.pixelSize: Style.font.icon
+                  font.pixelSize: Style.fontPx(1.667)
 
                   MouseArea {
                     id: pickMouse
@@ -1483,11 +1547,12 @@ Panel {
     verticalPadding: Style.spacing.controlPaddingY
     bordered: true
 
-    active: root.current !== null && root.current.scaleIndex === scaleIndex
+    readonly property bool optimisticActive: root.current !== null && root.pendingScaleMonitor === root.current.name && root.pendingScaleIndex >= 0
+    active: root.current !== null && (optimisticActive ? root.pendingScaleIndex === scaleIndex : root.current.scaleIndex === scaleIndex)
     hasCursor: root.cursorActive && root.focusSection === "scale" && root.selectedIndex === scaleIndex
     onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(pill)
 
-    onClicked: if (root.current) root.setScale(root.current.name, scaleValue)
+    onClicked: if (root.current) root.setScale(root.current.name, scaleValue, scaleIndex)
     onHovered: function(isHovered) { if (isHovered) root.pointAt("scale", pill.scaleIndex) }
   }
 
@@ -1504,7 +1569,8 @@ Panel {
     verticalPadding: Style.spacing.controlPaddingY
     bordered: true
 
-    active: root.current !== null && root.current.current === resolution
+    readonly property bool optimisticActive: root.current !== null && root.pendingResMonitor === root.current.name && root.pendingResolution !== ""
+    active: root.current !== null && (optimisticActive ? root.pendingResolution === resolution : root.current.current === resolution)
     hasCursor: root.cursorActive && root.focusSection === "resolution" && root.selectedIndex === resolutionIndex
     onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(resolutionPill)
 
@@ -1526,7 +1592,8 @@ Panel {
     verticalPadding: Style.spacing.controlPaddingY
     bordered: true
 
-    active: root.current !== null && Math.round(root.current.refreshRate) === Number(option.label)
+    readonly property bool optimisticActive: root.current !== null && root.pendingResMonitor === root.current.name && root.pendingRefreshLabel > 0
+    active: root.current !== null && (optimisticActive ? root.pendingRefreshLabel === Number(option.label) : Math.round(root.current.refreshRate) === Number(option.label))
     hasCursor: root.cursorActive && root.focusSection === "refresh" && root.selectedIndex === refreshIndex
     onHasCursorChanged: if (hasCursor) root.ensureCursorVisible(refreshPill)
 

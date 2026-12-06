@@ -19,12 +19,10 @@ int main(void) {
 
   if (cmd_in_path("uwsm-app")) {
     char *argv[] = {"uwsm-app", "-a", "qs", "--", "env",
-                    "QT_QUICK_BACKEND=software", (char *)malloc_conf, "qs",
-                    NULL};
+                    (char *)malloc_conf, "qs", NULL};
     spawn_detached(argv);
   } else {
-    char *argv[] = {"env", "QT_QUICK_BACKEND=software", (char *)malloc_conf,
-                    "qs", NULL};
+    char *argv[] = {"env", (char *)malloc_conf, "qs", NULL};
     spawn_detached(argv);
   }
   return 0;

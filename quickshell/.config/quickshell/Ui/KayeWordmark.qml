@@ -6,7 +6,7 @@ Item {
     implicitHeight: 540
 
     // Configured 1:1 from KAYE // QUICKSHELL WORDMARK LAB
-    readonly property var defaultAnimModes: ["k_to_kaye", "stencil", "wire_scan", "shutter", "cascade", "decrypt", "glitch", "radar", "echo"]
+    readonly property var defaultAnimModes: ["k_to_kaye", "stencil", "wire_scan", "shutter", "cascade", "decrypt", "glitch", "radar"]
     property string layoutMode: "wordmark"
     property string animMode: defaultAnimModes[Math.floor(Math.random() * defaultAnimModes.length)]
     property string renderStyle: "solid"
@@ -21,11 +21,14 @@ Item {
     property int startDelayMs: 260
     property string forcedPreset: ""
     property bool running: autoPlay
+    property bool loop: true
+    readonly property real cycleDur: 4.8
+    property real stopAtProgress: 0.72
 
     property real elapsedSec: 0.0
 
     FrameAnimation {
-        running: root.running
+        running: root.running && (root.loop || root.elapsedSec * root.speed < root.cycleDur * root.stopAtProgress)
         onTriggered: {
             root.elapsedSec += frameTime
             kayeCanvas.requestPaint()
@@ -49,7 +52,9 @@ Item {
                 logoScale: root.logoScale,
                 tracking: root.tracking,
                 fgColor: root.fgColor.toString(),
-                bgColor: root.bgColor.a > 0 ? root.bgColor.toString() : "transparent"
+                bgColor: root.bgColor.a > 0 ? root.bgColor.toString() : "transparent",
+                loop: root.loop,
+                stopAtProgress: root.stopAtProgress
             })
         }
 
@@ -62,11 +67,18 @@ Item {
               var tracking    = cfg.tracking || 1.0;
               var bgColor     = cfg.bgColor || "#080808";
               var fgColor     = cfg.fgColor || "#EBEBEB";
+              var loopAnim    = cfg.loop !== false;
+              var stopP       = cfg.stopAtProgress !== undefined ? cfg.stopAtProgress : 0.72;
         
               var cycleDur = 4.8;
-              var tRaw = (elapsedSec * speed) % cycleDur;
-              if (tRaw < 0) tRaw += cycleDur;
-              var p = tRaw / cycleDur; // [0..1)
+              var p;
+              if (loopAnim) {
+                var tRaw = (elapsedSec * speed) % cycleDur;
+                if (tRaw < 0) tRaw += cycleDur;
+                p = tRaw / cycleDur; // [0..1)
+              } else {
+                p = Math.min(stopP, Math.max(0, (elapsedSec * speed) / cycleDur));
+              }
         
               // --- Snappy Non-Bouncy Easing Helpers ---
               function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -476,6 +488,17 @@ Item {
         
                 // 8. RADAR SWEEP (Angled scan bar sweeps across; solid inside beam, 2px wireframe outside)
                 else if (animMode === "radar") {
+                  if (!loopAnim && localP >= stopP) {
+                    for (var g8s = 0; g8s < 4; g8s++) {
+                      ctx.save();
+                      ctx.translate(slots[g8s].x, slots[g8s].y);
+                      for (var s8s = 0; s8s < GLYPHS[g8s].segs.length; s8s++) {
+                        drawPolyStyled(GLYPHS[g8s].segs[s8s].pts, st === "wireframe" ? "solid" : st, sw, am, am);
+                      }
+                      ctx.restore();
+                    }
+                    return;
+                  }
                   var beamW = Math.max(70, bw * 0.28);
                   var beamX = -beamW + localP * (bw + beamW * 2.2);
         

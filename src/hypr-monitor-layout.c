@@ -504,8 +504,8 @@ int main(int argc, char **argv) {
 
     char stmt[384];
     snprintf(stmt, sizeof(stmt),
-             "hl.monitor({ output = \"%s\", mode = \"%s\", position = \"%s\", "
-             "scale = %s, transform = %s }) ",
+             "hl.monitor({ output = \"%s\", disabled = false, mode = \"%s\", "
+             "position = \"%s\", scale = %s, transform = %s }) ",
              items[i].name, items[i].mode, items[i].position, items[i].scale,
              items[i].transform);
     sb_append(&expr, stmt);

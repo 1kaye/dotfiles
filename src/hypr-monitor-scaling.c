@@ -323,7 +323,7 @@ static int apply_scale(const MonitorInfo *target, int others,
   } else {
     char cmd[384];
     snprintf(cmd, sizeof(cmd),
-             "eval hl.monitor({ output = \"%s\", mode = \"%s\", position = "
+             "eval hl.monitor({ output = \"%s\", disabled = false, mode = \"%s\", position = "
              "\"auto\", scale = %s, transform = %s })",
              target->name, mode, new_scale, transform_str);
     char *resp = hypr_ipc_query(cmd);

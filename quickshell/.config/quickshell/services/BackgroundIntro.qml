@@ -19,8 +19,8 @@ Item {
   readonly property string currentSessionId: Quickshell.env("DESKTOP_SESSION_ID") || Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") || ""
   readonly property bool sessionConsumed: currentSessionId !== "" && String(sessionMarker.text() || "").trim() === currentSessionId
 
-  property bool veilActive: !sessionConsumed && currentSessionId !== ""
-  property real veilOpacity: veilActive ? 1 : 0
+  property bool veilActive: false
+  property real veilOpacity: 0
   property bool veilFading: false
   property string transitionImage: ""
   property string transitionOldImage: ""

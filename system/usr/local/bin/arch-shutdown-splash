@@ -548,15 +548,8 @@ def main():
             fd = os.open(path, os.O_RDWR)
             width, height, stride, bpp, layout, var = fb_info(fd)
             internal = path in internal_fbs
-            if internal:
-                key = (width, height, stride, bpp, layout)
-                frame = frame_cache.get(key)
-                if frame is None:
-                    frame = build_frame(shapes, width, height, stride, bpp, layout)
-                    frame_cache[key] = frame
-            else:
-                # External display: pure black #000000 (no logo).
-                frame = bytearray(stride * height)
+            # Pure black #000000 on all displays (no second logo after VT handoff).
+            frame = bytearray(stride * height)
             # Step 1: Pre-fill fbdev backing memory BEFORE switching VT or mode,
             # while Hyprland is still displaying ShutdownCover.qml.
             write_fb_pixels(fd, stride * height, frame)

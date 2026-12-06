@@ -20,7 +20,6 @@ if pgrep -x qs >/dev/null 2>&1; then
   fi
 fi
 
-export QT_QUICK_BACKEND=software
 export MALLOC_CONF="narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never"
 
 if command -v uwsm-app >/dev/null 2>&1; then

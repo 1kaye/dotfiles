@@ -122,9 +122,9 @@ BorderSurface {
 
   color: mouseArea.pressed ? Style.pressedFillFor(root.foreground, root.accent)
     : _showFocusRing       ? Style.focusFillFor(root.foreground, root.accent)
-    : hot                  ? Style.hoverFillFor(root.foreground, root.accent)
     : selected             ? Style.selectedFillFor(root.foreground, root.accent)
     : active               ? Style.selectedFillFor(root.foreground, root.accent)
+    : hot                  ? Style.hoverFillFor(root.foreground, root.accent)
     : background
 
   // Border follows the same state precedence as fill. Buttons stay
@@ -135,8 +135,6 @@ BorderSurface {
   // normal border when selected unless selected-border-width opts in to a
   // dedicated selected border.
   borderSpec: _borderSpec
-
-  Behavior on color { ColorAnimation { duration: Style.duration(120) } }
 
   // Held down, the button gives a little, so a click is felt as well as seen.
   scale: mouseArea.pressed ? 0.97 : 1

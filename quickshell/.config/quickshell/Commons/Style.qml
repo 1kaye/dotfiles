@@ -269,9 +269,9 @@ QtObject {
   // Room a panel hero's icon takes before its title. Glyphs differ in width
   // (Bluetooth's is half of Audio's), so the title is set past this slot and
   // not past the glyph, and lands at the same spot in every panel.
-  readonly property int heroIconSlot: Math.round(font.display * 7 / 6)
+  readonly property int heroIconSlot: font.display
   function heroTitleInset(iconWidth) {
-    return space(14) + Math.max(0, heroIconSlot - iconWidth)
+    return space(10) + Math.max(0, heroIconSlot - iconWidth)
   }
 
   // ---------------------------------------------------------- typography
@@ -344,7 +344,7 @@ QtObject {
     readonly property int subtitle:     root.fontToken("subtitle",      root.fontPx(1.083))   // 13
     readonly property int title:        root.fontToken("title",         root.fontPx(1.167))   // 14
     readonly property int heading:      root.fontToken("heading",       root.fontPx(1.333))   // 16
-    readonly property int display:      root.fontToken("display",       root.fontPx(2.0))     // 24
+    readonly property int display:      root.fontToken("display",       root.fontPx(2.333))   // 28
     readonly property int displayLarge: root.fontToken("display-large", root.fontPx(2.333))   // 28
 
     readonly property int iconSmall:    root.fontToken("icon-small",    bodySmall)
