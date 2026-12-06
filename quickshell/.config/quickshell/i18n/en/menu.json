@@ -95,7 +95,7 @@
     "label": "Icons"
   },
   "appearance.top-bar": {
-    "label": "Menu Bar"
+    "label": "Toggle Top Bar"
   },
   "appearance.top-bar.hide": {
     "label": "Hide Bar"
@@ -301,9 +301,6 @@
   },
   "appearance.workspace-layout.dwindle": {
     "label": "Tiling"
-  },
-  "appearance.workspace-layout.floating": {
-    "label": "Floating"
   },
   "appearance.workspace-layout.scrolling": {
     "label": "Scrolling"
@@ -1490,5 +1487,128 @@
   },
   "update.hardware.trackpad": {
     "label": "Trackpad"
+  },
+  "capture": {
+    "label": "Capture"
+  },
+  "toggle": {
+    "label": "Toggle"
+  },
+  "clipboard": {
+    "label": "Clipboard"
+  },
+  "emojis": {
+    "label": "Emojis"
+  },
+  "keybindings": {
+    "label": "Keybindings"
+  },
+  "appearance.background-next": {
+    "label": "Next Background"
+  },
+  "appearance.gaps": {
+    "label": "Toggle Window Gaps"
+  },
+  "appearance.transparency": {
+    "label": "Toggle Window Transparency"
+  },
+  "capture.screenshot": {
+    "label": "Screenshot"
+  },
+  "capture.color": {
+    "label": "Color Picker"
+  },
+  "setup.audio": {
+    "label": "Audio"
+  },
+  "setup.wifi": {
+    "label": "Wi-Fi"
+  },
+  "setup.bluetooth": {
+    "label": "Bluetooth"
+  },
+  "setup.display": {
+    "label": "Display"
+  },
+  "setup.power": {
+    "label": "Power"
+  },
+  "setup.power-profiles": {
+    "label": "Power Profile"
+  },
+  "setup.dns": {
+    "label": "DNS"
+  },
+  "setup.dns.dhcp": {
+    "label": "DHCP"
+  },
+  "setup.dns.cloudflare": {
+    "label": "Cloudflare"
+  },
+  "setup.dns.google": {
+    "label": "Google"
+  },
+  "setup.dns.alidns": {
+    "label": "AliDNS"
+  },
+  "setup.dns.custom": {
+    "label": "Custom"
+  },
+  "setup.battery-limit": {
+    "label": "Battery Limit"
+  },
+  "setup.battery-limit.on": {
+    "label": "Limit to 80%"
+  },
+  "setup.battery-limit.once": {
+    "label": "Top Up to 100% Once"
+  },
+  "setup.battery-limit.off": {
+    "label": "Full Charge (100%)"
+  },
+  "setup.config.bindings": {
+    "label": "Keybindings"
+  },
+  "setup.config.apps": {
+    "label": "App Rules"
+  },
+  "setup.config.menu": {
+    "label": "Menu"
+  },
+  "setup.config.shell": {
+    "label": "Shell"
+  },
+  "install.development.node": {
+    "label": "Node.js"
+  },
+  "install.development.bun": {
+    "label": "Bun"
+  },
+  "install.development.ruby": {
+    "label": "Ruby"
+  },
+  "install.development.docker": {
+    "label": "Docker"
+  },
+  "install.development.github-cli": {
+    "label": "GitHub CLI"
+  },
+  "install.development.lazygit": {
+    "label": "Lazygit"
+  },
+  "install.development.lazydocker": {
+    "label": "Lazydocker"
+  },
+  "install.theme": {
+    "label": "Theme"
+  },
+  "remove.orphans": {
+    "label": "Orphan Packages"
+  },
+  "update.system": {
+    "label": "System"
+  },
+  "update.snapshots": {
+    "label": "Snapshots"
   }
 }

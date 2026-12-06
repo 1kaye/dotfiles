@@ -1,0 +1,15 @@
+[Unit]
+Description=Hyprland monitor hotplug, clamshell, and ghost-HDMI watchdog
+After=dbus.socket wayland-session-waitenv.service
+Requires=dbus.socket
+PartOf=graphical-session-pre.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/hypr-monitor-watch
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

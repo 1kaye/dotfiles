@@ -400,7 +400,7 @@ ShellRoot {
       "desktop.audio": ["desktop.osd"],
       "desktop.media": ["desktop.osd"],
       "desktop.monitor": ["desktop.osd"],
-      "desktop.network": ["desktop.speedtest", "desktop.wifiqr"]
+      "desktop.network": ["desktop.wifiqr"]
     }
     var targets = allowed[sourceId] || []
     return targets.indexOf(String(requestedId || "")) !== -1
@@ -1240,6 +1240,23 @@ ShellRoot {
     return true
   }
 
+  function setBarBackground(mode) {
+    var next = String(mode || "")
+    if (next !== "none" && next !== "glassy" && next !== "opaque") return
+    var copy = JSON.parse(JSON.stringify(shellConfig || builtinShellConfig))
+    if (!Util.isPlainObject(copy.bar)) copy.bar = {}
+    if (copy.bar.background === next) return
+    copy.bar.background = next
+    persistShellConfig(copy)
+  }
+
+  function cycleBarBackground() {
+    var order = ["none", "glassy", "opaque"]
+    var cur = (shell.barConfig && shell.barConfig.background) ? String(shell.barConfig.background) : "none"
+    var idx = order.indexOf(cur)
+    setBarBackground(order[(idx + 1) % order.length])
+  }
+
   // ---------------------------------------------------------- on-demand panels
 
   // openPanelIds is a plain object treated as a set. A plugin id maps to
@@ -1923,6 +1940,12 @@ ShellRoot {
       return shell.bootIntro.desktopReady && !shell.bootIntro.cover && (typeof shell.bar.drawn !== "function" || shell.bar.drawn())
     }
 
+    function transitionBackground(path: string, oldPath: string): void {
+      if (shell.bootIntro && typeof shell.bootIntro.startTransition === "function") {
+        shell.bootIntro.startTransition(path, oldPath)
+      }
+    }
+
     function applyTheme(colorsB64: string, shellB64: string): string {
       if (shell.bootIntro && typeof shell.bootIntro.cancelTheme === "function") shell.bootIntro.cancelTheme()
       var background = shell.firstPartyServiceFor("desktop.background")
@@ -2136,6 +2159,14 @@ ShellRoot {
         shell.toggle("desktop.image-picker", shell.pickerPayloadFor(key))
         return
       }
+      if (key === "toggle") {
+        shell.toggle("desktop.toggle", "{}")
+        return
+      }
+      if (key === "passwordless-sudo") {
+        shell.toggle("desktop.toggle", JSON.stringify({ subview: "passwordless-sudo" }))
+        return
+      }
       shell.toggle("desktop.menu", shell.menuPayloadFor(name))
     }
     function open(name: string): void {
@@ -2144,12 +2175,29 @@ ShellRoot {
         shell.summon("desktop.image-picker", shell.pickerPayloadFor(key))
         return
       }
+      if (key === "toggle") {
+        shell.summon("desktop.toggle", "{}")
+        return
+      }
+      if (key === "passwordless-sudo") {
+        shell.summon("desktop.toggle", JSON.stringify({ subview: "passwordless-sudo" }))
+        return
+      }
       shell.summon("desktop.menu", shell.menuPayloadFor(name))
     }
     function close(): void {
       shell.hide("desktop.menu")
       shell.hide("desktop.image-picker")
+      shell.hide("desktop.toggle")
     }
+  }
+
+  IpcHandler {
+    target: "toggle"
+
+    function toggle(): void { shell.toggle("desktop.toggle", "{}") }
+    function open(): void { shell.summon("desktop.toggle", "{}") }
+    function close(): void { shell.hide("desktop.toggle") }
   }
 
   IpcHandler {
@@ -2201,7 +2249,7 @@ ShellRoot {
     }
   }
 
-  IpcHandler {
+  ShellIpc {
     target: "bar"
 
     function toggle(): void {
@@ -2212,6 +2260,12 @@ ShellRoot {
     }
     function hide(): void {
       if (shell.bar) shell.bar.barHidden = true
+    }
+    function setBackground(mode: string): void {
+      shell.setBarBackground(mode)
+    }
+    function cycleBackground(): void {
+      shell.cycleBarBackground()
     }
   }
 

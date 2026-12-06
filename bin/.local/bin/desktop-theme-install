@@ -1,0 +1,56 @@
+#!/bin/bash
+
+# Interactive wrapper around theme-install for floating TUI menus.
+# Usage: desktop-theme-install [git-url-or-local-path] [theme-name]
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+trim() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf '%s' "$v"
+}
+
+if ! command -v theme-install >/dev/null 2>&1; then
+  echo "Error: 'theme-install' is not in PATH." >&2
+  pause
+  exit 1
+fi
+
+if (( $# >= 1 )); then
+  source_arg=$(trim "$1")
+  name_arg=$(trim "${2:-}")
+else
+  echo "Install Theme"
+  echo
+  read -r -p "Git URL or local directory: " source_arg || exit 0
+  read -r -p "Theme name (optional): " name_arg || name_arg=""
+  source_arg=$(trim "$source_arg")
+  name_arg=$(trim "$name_arg")
+fi
+
+if [[ -z $source_arg ]]; then
+  echo "Error: a git URL or local directory is required." >&2
+  pause
+  exit 1
+fi
+
+read -r -p "Install theme from '$source_arg'? [y/N] " reply || exit 0
+[[ $reply =~ ^[Yy]$ ]] || exit 0
+
+status=0
+if [[ -n $name_arg ]]; then
+  theme-install "$source_arg" "$name_arg" || status=$?
+else
+  theme-install "$source_arg" || status=$?
+fi
+
+pause
+exit "$status"

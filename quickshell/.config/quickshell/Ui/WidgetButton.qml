@@ -30,6 +30,15 @@ Item {
   property bool hasVisualContent: text !== ""
   property var revealHost: bar
   property string tooltipText: ""
+  onTooltipTextChanged: {
+    if (!root.bar || !mouseArea.containsMouse) return
+    if (root.bar.tooltipTarget === root) {
+      if (root.tooltipText) root.bar.tooltipText = root.tooltipText
+      else root.bar.hideTooltip(root)
+    } else if (root.tooltipText) {
+      root.bar.showTooltip(root, root.tooltipText)
+    }
+  }
   property var registeredBar: null
   // Set by the bar while its own press handler, laid over the widget for
   // dragging, holds this button down; mouseArea never sees that press.

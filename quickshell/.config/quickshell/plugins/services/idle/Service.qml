@@ -336,7 +336,7 @@ Item {
 
   Process {
     id: screensaverInhibitService
-    command: ["/usr/bin/python3", Quickshell.shellDir + "/plugins/services/idle/screensaver.py"]
+    command: ["desktop-idle-screensaver"]
     // The helper exits when this pipe closes, so it cannot outlive the shell.
     stdinEnabled: true
     running: true

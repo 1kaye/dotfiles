@@ -1056,7 +1056,7 @@ Item {
   // Steps the bar background from clear to glassy to opaque and around. Through
   // desktop-bar, which keeps Hyprland's blur behind a glassy bar in step.
   function cycleBackground() {
-    Util.execDetached("desktop-bar background cycle")
+    IpcRegistry.call("bar", "cycleBackground", [])
   }
 
   function moduleDropAtScene(scenePoint, sourceSlot) {
@@ -1502,7 +1502,7 @@ Item {
       restoreForegroundAnimation()
       return
     }
-    if (starting) transparent = true
+    transparent = true
     scheduleTransparentForegroundRefresh()
   }
 
@@ -2257,8 +2257,8 @@ Item {
 
       visible: root.tooltipShown && root.tooltipTarget !== null && root.tooltipText !== "" && root.targetBelongsToWindow(root.tooltipTarget, barWindow)
       color: "transparent"
-      implicitWidth: Math.ceil(tooltipBubble.implicitWidth)
-      implicitHeight: Math.ceil(tooltipBubble.implicitHeight)
+      implicitWidth: tooltipBubble.width + 2
+      implicitHeight: tooltipBubble.height + 2
 
       // Each show maps a fresh surface at a whole-number scale before Qt receives
       // the output's fractional one. Keep the bubble transparent until it matches the bar.
@@ -2308,7 +2308,10 @@ Item {
 
       BorderSurface {
         id: tooltipBubble
+        anchors.centerIn: parent
         opacity: tooltipWindow.revealed ? 1 : 0
+        width: Math.ceil(implicitWidth)
+        height: Math.ceil(implicitHeight)
         implicitWidth: tooltipLabel.implicitWidth + 20
         implicitHeight: tooltipLabel.implicitHeight + 14
         color: Commons.Color.tooltip.background

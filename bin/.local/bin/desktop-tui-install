@@ -1,0 +1,88 @@
+#!/bin/bash
+
+# Create a .desktop launcher entry for a TUI app (launched via hypr-launch-tui).
+# Usage: desktop-tui-install [name] [command] [icon]
+
+set -euo pipefail
+
+apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+interactive=false
+
+pause() {
+  if [[ $interactive == "true" ]]; then
+    echo
+    read -n1 -r -p "Press any key to close..." || true
+    echo
+  fi
+}
+
+trim() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf '%s' "$v"
+}
+
+if (( $# >= 2 )); then
+  name=$(trim "$1")
+  cmd=$(trim "$2")
+  icon=$(trim "${3:-utilities-terminal}")
+else
+  interactive=true
+  echo "Install TUI App"
+  echo
+  read -r -p "App Name: " name || exit 0
+  read -r -p "Command: " cmd || exit 0
+  read -r -p "Icon [utilities-terminal]: " icon || icon=""
+  name=$(trim "$name")
+  cmd=$(trim "$cmd")
+  icon=$(trim "${icon:-utilities-terminal}")
+fi
+
+if [[ -z $name || -z $cmd ]]; then
+  echo "Error: App Name and Command are required." >&2
+  pause
+  exit 1
+fi
+
+[[ -n $icon ]] || icon="utilities-terminal"
+
+slug=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')
+if [[ -z $slug ]]; then
+  echo "Error: could not derive a valid filename slug from '$name'." >&2
+  pause
+  exit 1
+fi
+
+first_word="${cmd%%[[:space:]]*}"
+cmd_base=$(basename -- "$first_word")
+escaped_cmd="${cmd//%/%%}"
+
+mkdir -p "$apps_dir"
+if [[ $interactive == "true" ]]; then
+  read -r -p "Create TUI app '$name' ($cmd)? [y/N] " reply || exit 0
+  [[ $reply =~ ^[Yy]$ ]] || exit 0
+fi
+desktop_file="$apps_dir/tui-${slug}.desktop"
+
+cat >"$desktop_file" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=$name
+Comment=TUI App ($cmd)
+Exec=hypr-launch-tui $escaped_cmd
+Icon=$icon
+Terminal=false
+Categories=Utility;ConsoleOnly;
+StartupNotify=false
+StartupWMClass=TUI.$cmd_base
+X-Desktop-Kind=tui
+EOF
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+fi
+
+echo "Created $desktop_file"
+pause

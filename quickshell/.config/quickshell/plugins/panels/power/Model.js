@@ -63,7 +63,7 @@ function chargeThresholdActive(device, onBattery, states, rateFresh, limitState)
   if (d.state === s.FullyCharged && fraction < 0.99) return true
   if (d.state !== s.Charging || fraction >= 0.99) return false
   if (rateFresh === false) return false
-  if (limitState === "off" || limitState === "once") return false
+  if (limitState === "off") return false
 
   return Number(d.changeRate || 0) <= 0.2 || Number(d.timeToFull || 0) >= 8 * 60 * 60
 }
@@ -156,10 +156,9 @@ function isLowS0ix(batteryInfo) {
   return !isNaN(n) && n < 80
 }
 
-function moveFocus(focusRow, profileIndex, dx, dy, hasLimit, hasTopUp, profileCount) {
+function moveFocus(focusRow, profileIndex, dx, dy, hasLimit, profileCount) {
   var rows = []
   if (hasLimit) rows.push("limit")
-  if (hasLimit && hasTopUp) rows.push("topup")
   rows.push("profile")
 
   var rowIdx = rows.indexOf(focusRow)

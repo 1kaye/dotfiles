@@ -6,127 +6,19 @@
 --   bind("SUPER + W", "Close window", hl.dsp.window.close())
 --   bind("SUPER + 1", "Switch to workspace 1", workspaces.focus(1))
 
+local helpers = require("lib.bind")
+local actions = require("lib.actions")
 local workspaces = require("monitors")
+require("lib.selection")
 
-desktop = desktop or {}
-desktop.bind_commands = desktop.bind_commands or {}
-desktop.bind_expressions = desktop.bind_expressions or {}
-
--- Prefix GUI application launches with uwsm-app for clean systemd scoping.
-local function app(command)
-  return "uwsm-app -- " .. command
-end
-
--- Unified keybinding helper:
---   keys        - chord string, e.g. "SUPER + SHIFT + B"
---   description - shown in the interactive keybindings menu (SUPER + K)
---   action      - shell command string, HL.Dispatcher, or Lua function
---   opts        - optional HL.BindOptions (locked, repeating, mouse, ...)
---                 plus optional `cmd` / `expr` tags for custom Lua closures
-local function bind(keys, description, action, opts)
-  local merged = {}
-  for key, value in pairs(opts or {}) do
-    if key ~= "cmd" and key ~= "expr" then
-      merged[key] = value
-    end
-  end
-
-  if description and description ~= "" then
-    merged.description = description
-  end
-
-  if type(action) == "string" then
-    action = hl.dsp.exec_cmd(action)
-  elseif type(action) == "function" and opts then
-    if opts.cmd then
-      desktop.bind_commands[action] = opts.cmd
-    elseif opts.expr then
-      desktop.bind_expressions[action] = opts.expr
-    end
-  end
-
-  return hl.bind(keys, action, merged)
-end
-
-local function unbind(keys)
-  return hl.unbind(keys)
-end
-
--- =============================================================================
--- Closure helpers (annotated so hypr-keybindings can display & replay them)
--- =============================================================================
-
-local function launch_terminal()
-  local window = hl.get_active_window()
-  if window and window.pid then
-    hl.exec_cmd("hypr-launch-terminal --pid=" .. window.pid)
-  else
-    hl.exec_cmd("hypr-launch-terminal")
-  end
-end
-desktop.bind_commands[launch_terminal] = "hypr-launch-terminal"
-
--- Down/up split avoids Hyprland send_shortcut leaving synthetic keys stuck.
-local function send_shortcut_once(mods, key)
-  return function()
-    hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = key, state = "down" }))
-    hl.timer(function()
-      hl.dispatch(hl.dsp.send_key_state({ mods = mods, key = key, state = "up" }))
-    end, { timeout = 50, type = "oneshot" })
-  end
-end
-
-local function active_window_is_terminal()
-  local window = hl.get_active_window()
-  if not window then
-    return false
-  end
-
-  for _, tag in ipairs(window.tags or {}) do
-    if tag:gsub("%*$", "") == "terminal" then
-      return true
-    end
-  end
-
-  return false
-end
-
-local function clipboard_shortcut(default_mods, default_key, terminal_mods, terminal_key)
-  return function()
-    if active_window_is_terminal() then
-      send_shortcut_once(terminal_mods, terminal_key)()
-    else
-      send_shortcut_once(default_mods, default_key)()
-    end
-  end
-end
-
-desktop.select_all = send_shortcut_once("CTRL", "A")
-desktop.universal_copy = clipboard_shortcut("CTRL", "C", "CTRL SHIFT", "C")
-desktop.universal_paste = clipboard_shortcut("CTRL", "V", "CTRL SHIFT", "V")
-desktop.universal_cut = send_shortcut_once("CTRL", "X")
-
-desktop.bind_expressions[desktop.select_all] = "desktop.select_all"
-desktop.bind_expressions[desktop.universal_copy] = "desktop.universal_copy"
-desktop.bind_expressions[desktop.universal_paste] = "desktop.universal_paste"
-desktop.bind_expressions[desktop.universal_cut] = "desktop.universal_cut"
-
-desktop.zoom_in = function()
-  local zoom = hl.get_config("cursor.zoom_factor") or 1
-  hl.config({ cursor = { zoom_factor = zoom + 1 } })
-end
-desktop.zoom_reset = function()
-  hl.config({ cursor = { zoom_factor = 1 } })
-end
-
-desktop.bind_expressions[desktop.zoom_in] = "desktop.zoom_in"
-desktop.bind_expressions[desktop.zoom_reset] = "desktop.zoom_reset"
+local app = helpers.app
+local bind = helpers.bind
 
 -- =============================================================================
 -- Applications
 -- =============================================================================
 
-bind("SUPER + RETURN", "Terminal", launch_terminal)
+bind("SUPER + RETURN", "Terminal", actions.launch_terminal)
 bind("SUPER + SHIFT + RETURN", "Browser", app("brave-origin"))
 bind("SUPER + SHIFT + B", "Browser", app("brave-origin"))
 bind("SUPER + SHIFT + ALT + B", "Browser (private)", app("brave-origin --incognito"))
@@ -137,19 +29,20 @@ bind("SUPER + SHIFT + T", "Activity monitor", "hypr-launch-tui btop")
 -- Menus, Themes & Top Bar
 -- =============================================================================
 
-bind("SUPER + SPACE", "Main menu", "qs ipc call menu toggle root || wofi --show drun")
-bind("SUPER + ALT + SPACE", "App launcher", "qs ipc call menu toggle apps || wofi --show drun")
-bind("SUPER + K", "Keybindings", "qs ipc call menu toggle keybindings || hypr-keybindings")
-bind("SUPER + ESCAPE", "System menu", "qs ipc call menu toggle system || power-menu")
-bind("XF86PowerOff", "Power menu", "qs ipc call menu toggle system || power-menu", { locked = true })
+bind("SUPER + SPACE", "Main menu", "qs ipc call menu toggle root")
+bind("SUPER + ALT + SPACE", "App launcher", "qs ipc call menu toggle apps")
+bind("SUPER + K", "Keybindings", "qs ipc call menu toggle keybindings")
+bind("SUPER + ESCAPE", "System menu", "qs ipc call menu toggle system")
+bind("XF86PowerOff", "Power menu", "qs ipc call menu toggle system", { locked = true })
 bind("SUPER + CTRL + C", "Capture menu", "qs ipc call menu toggle capture")
-bind("SUPER + CTRL + O", "Toggle menu", "qs ipc call menu toggle toggle")
+bind("SUPER + CTRL + O", "Toggle menu", "qs ipc call toggle toggle")
+bind("SUPER + CTRL + S", "Setup menu", "qs ipc call menu toggle setup")
+bind("SUPER + CTRL + ALT + I", "Install menu", "qs ipc call menu toggle install")
 bind("SUPER + CTRL + E", "Emojis", "qs ipc call emojis toggle")
 bind("SUPER + SHIFT + SPACE", "Toggle top bar", "toggle-bar")
 
 bind("SUPER + SHIFT + CTRL + SPACE", "Theme switcher", "qs ipc call menu toggle theme")
 bind("SUPER + CTRL + T", "Theme switcher", "qs ipc call menu toggle theme")
-bind("SUPER + CTRL + SPACE", "Next background", "theme-bg-next")
 bind("SUPER + CTRL + W", "Background switcher", "qs ipc call menu toggle background")
 
 -- =============================================================================
@@ -162,8 +55,9 @@ bind("CTRL + ALT + DELETE", "Close all windows", "hypr-window-close-all")
 
 bind("SUPER + J", "Toggle window split", hl.dsp.layout("togglesplit"))
 bind("SUPER + T", "Toggle window floating/tiling", hl.dsp.window.float({ action = "toggle" }))
+bind("SUPER + L", "Toggle workspace layout", "hypr-workspace-layout-toggle")
 bind("SUPER + F", "Full screen", hl.dsp.window.fullscreen({ mode = "fullscreen" }))
-bind("SUPER + ALT + F", "Full width", hl.dsp.window.fullscreen({ mode = "maximized" }))
+bind("SUPER + ALT + F", "Full width", "hypr-full-width-toggle")
 bind("SUPER + O", "Pop window out (float & pin)", "hypr-window-pop")
 bind("SUPER + BACKSPACE", "Toggle window transparency", "hypr-window-transparency")
 bind("SUPER + SHIFT + BACKSPACE", "Toggle window gaps", "hypr-window-gaps")
@@ -267,10 +161,10 @@ end
 -- Universal Clipboard
 -- =============================================================================
 
-bind("SUPER + A", "Select all", desktop.select_all)
-bind("SUPER + C", "Universal copy", desktop.universal_copy)
-bind("SUPER + V", "Universal paste", desktop.universal_paste)
-bind("SUPER + X", "Universal cut", desktop.universal_cut)
+bind("SUPER + A", "Select all", actions.select_all)
+bind("SUPER + C", "Universal copy", actions.universal_copy)
+bind("SUPER + V", "Universal paste", actions.universal_paste)
+bind("SUPER + X", "Universal cut", actions.universal_cut)
 bind("SUPER + CTRL + V", "Clipboard manager", "qs ipc call clipboard toggle")
 
 -- =============================================================================
@@ -280,52 +174,6 @@ bind("SUPER + CTRL + V", "Clipboard manager", "qs ipc call clipboard toggle")
 bind("PRINT", "Screenshot", "screenshot")
 bind("SUPER + CTRL + ALT + C", "Screenshot", "screenshot")
 bind("SUPER + PRINT", "Color picker", "color-picker")
-
--- Keyboard navigation while slurp's selection layer is active (enabled only
--- while a selection overlay is open; hidden from the keybindings menu).
-local selection_layers = 0
-local selection_keys = {
-  ["RETURN"] = "--take-window",
-  ["CTRL + RETURN"] = "--take-fullscreen",
-  ["TAB"] = "--select-window next",
-  ["CTRL + TAB"] = "--select-window prev",
-  ["LEFT"] = "--select-window left",
-  ["RIGHT"] = "--select-window right",
-  ["UP"] = "--select-window up",
-  ["DOWN"] = "--select-window down",
-}
-local selection_binds = {}
-
-local function selection_bind_alive(keybind)
-  return keybind ~= nil and tostring(keybind) ~= "HL.Keybind(expired)"
-end
-
-hl.on("layer.opened", function(layer)
-  if layer and layer.namespace == "selection" then
-    selection_layers = selection_layers + 1
-    if selection_layers == 1 then
-      for keys, mode in pairs(selection_keys) do
-        if not selection_bind_alive(selection_binds[keys]) then
-          selection_binds[keys] = hl.bind(keys, hl.dsp.exec_cmd("capture-region " .. mode))
-        end
-        selection_binds[keys]:set_enabled(true)
-      end
-    end
-  end
-end)
-
-hl.on("layer.closed", function(layer)
-  if layer and layer.namespace == "selection" and selection_layers > 0 then
-    selection_layers = selection_layers - 1
-    if selection_layers == 0 then
-      for _, keybind in pairs(selection_binds) do
-        if selection_bind_alive(keybind) then
-          keybind:set_enabled(false)
-        end
-      end
-    end
-  end
-end)
 
 bind("SUPER + CTRL + L", "Lock system", "lock-screen")
 bind("SUPER + ALT + L", "Screensaver", "screensaver")
@@ -341,8 +189,8 @@ bind("SUPER + ALT + comma", "Dismiss last notification", "qs ipc call notificati
 bind("SUPER + SHIFT + ALT + comma", "Open notification history", "qs ipc call notifications showHistory")
 bind("SUPER + CTRL + ALT + comma", "Toggle silencing notifications", "qs ipc call notifications toggleDnd")
 
-bind("SUPER + CTRL + Z", "Zoom in", desktop.zoom_in)
-bind("SUPER + CTRL + ALT + Z", "Reset zoom", desktop.zoom_reset)
+bind("SUPER + CTRL + Z", "Zoom in", actions.zoom_in)
+bind("SUPER + CTRL + ALT + Z", "Reset zoom", actions.zoom_reset)
 
 -- =============================================================================
 -- Panel Hotkeys
@@ -377,8 +225,3 @@ bind("XF86AudioNext", "Next track", "playerctl next", { locked = true })
 bind("XF86AudioPause", "Pause", "playerctl play-pause", { locked = true })
 bind("XF86AudioPlay", "Play", "playerctl play-pause", { locked = true })
 bind("XF86AudioPrev", "Previous track", "playerctl previous", { locked = true })
-
--- Export helpers for optional user overrides.
-desktop.bind = bind
-desktop.unbind = unbind
-desktop.app = app

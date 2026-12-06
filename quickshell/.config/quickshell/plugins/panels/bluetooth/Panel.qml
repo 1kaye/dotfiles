@@ -641,6 +641,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.icon
+    tooltipText: Commons.I18n.t("bluetooth.title")
     onPressed: function(b) {
       if (b === Qt.RightButton) root.toggleBluetooth()
       else root.toggle()

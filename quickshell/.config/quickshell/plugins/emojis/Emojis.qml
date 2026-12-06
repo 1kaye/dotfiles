@@ -152,7 +152,7 @@ Item {
   function applySelected(emoji) {
     if (!emoji) return
     root.dismiss()
-    Quickshell.execDetached([root.shellRootPath + "/bin/emoji-insert", emoji])
+    Quickshell.execDetached(["emoji-insert", emoji])
   }
 
   PointerMoveGate {

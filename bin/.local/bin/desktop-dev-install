@@ -1,0 +1,164 @@
+#!/bin/bash
+
+# Install development runtimes (via mise) and dev tools (via pacman/AUR).
+# Usage: desktop-dev-install [tool ...]
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+usage() {
+  cat <<'EOF'
+Usage: desktop-dev-install [tool ...]
+
+Tools:
+  node        Node.js LTS (mise: node@lts)
+  bun         Bun (mise: bun@latest)
+  python      Python (mise: python@latest)
+  go          Go (mise: go@latest)
+  rust        Rust (mise: rust@latest)
+  ruby        Ruby (mise: ruby@latest)
+  zig         Zig (mise: zig@latest)
+  php         PHP (mise: php@latest)
+  docker      Docker + docker-compose + docker.socket + docker group
+  github-cli  GitHub CLI (gh)
+  lazygit     Lazygit TUI
+  lazydocker  Lazydocker TUI
+
+With no arguments, opens an interactive fzf picker.
+EOF
+}
+
+if [[ ${1:-} == "-h" || ${1:-} == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+install_pkg() {
+  local pkg="$1"
+  if pacman -Si "$pkg" >/dev/null 2>&1; then
+    sudo pacman -S --needed -- "$pkg"
+  elif command -v yay >/dev/null 2>&1; then
+    yay -S --needed -- "$pkg"
+  elif command -v paru >/dev/null 2>&1; then
+    paru -S --needed -- "$pkg"
+  else
+    echo "Error: package '$pkg' not in official repos and neither yay nor paru is installed." >&2
+    return 1
+  fi
+}
+
+find_mise() {
+  if command -v mise >/dev/null 2>&1; then
+    command -v mise
+  elif [[ -x "$HOME/.local/bin/mise" ]]; then
+    printf '%s\n' "$HOME/.local/bin/mise"
+  else
+    return 1
+  fi
+}
+
+ensure_mise() {
+  local mise_bin
+  if mise_bin=$(find_mise); then
+    printf '%s\n' "$mise_bin"
+    return 0
+  fi
+  echo "==> Installing mise..." >&2
+  install_pkg mise >&2
+  find_mise
+}
+
+install_mise_runtime() {
+  local spec="$1"
+  local mise_bin
+  mise_bin=$(ensure_mise)
+  echo "==> Installing $spec via mise..."
+  "$mise_bin" use -g "$spec"
+}
+
+install_tool() {
+  local tool="$1"
+  case "$tool" in
+    node)       install_mise_runtime "node@lts" ;;
+    bun)        install_mise_runtime "bun@latest" ;;
+    python)     install_mise_runtime "python@latest" ;;
+    go)         install_mise_runtime "go@latest" ;;
+    rust)       install_mise_runtime "rust@latest" ;;
+    ruby)       install_mise_runtime "ruby@latest" ;;
+    zig)        install_mise_runtime "zig@latest" ;;
+    php)        install_mise_runtime "php@latest" ;;
+    docker)
+      echo "==> Installing docker and docker-compose..."
+      sudo pacman -S --needed -- docker docker-compose
+      sudo systemctl enable --now docker.socket
+      sudo usermod -aG docker "$USER"
+      echo "Added '$USER' to the 'docker' group. Log out and back in for group changes to apply."
+      ;;
+    github-cli)
+      echo "==> Installing github-cli..."
+      sudo pacman -S --needed -- github-cli
+      ;;
+    lazygit)
+      echo "==> Installing lazygit..."
+      sudo pacman -S --needed -- lazygit
+      ;;
+    lazydocker)
+      echo "==> Installing lazydocker..."
+      install_pkg lazydocker
+      ;;
+    *)
+      echo "Error: unknown tool '$tool'." >&2
+      usage >&2
+      return 2
+      ;;
+  esac
+}
+
+tools=("$@")
+
+if (( ${#tools[@]} == 0 )); then
+  if ! command -v fzf >/dev/null 2>&1; then
+    echo "Error: 'fzf' is required for interactive selection." >&2
+    usage
+    pause
+    exit 1
+  fi
+
+  mapfile -t selected < <(
+    fzf --multi --delimiter=$'\t' --with-nth=1,2 --height=100% --border --prompt='Install dev tool > ' <<'EOF' || true
+node	Node.js LTS (mise: node@lts)
+bun	Bun (mise: bun@latest)
+python	Python (mise: python@latest)
+go	Go (mise: go@latest)
+rust	Rust (mise: rust@latest)
+ruby	Ruby (mise: ruby@latest)
+zig	Zig (mise: zig@latest)
+php	PHP (mise: php@latest)
+docker	Docker + docker-compose + docker.socket
+github-cli	GitHub CLI (gh)
+lazygit	Lazygit TUI
+lazydocker	Lazydocker TUI
+EOF
+  )
+
+  (( ${#selected[@]} > 0 )) || exit 0
+  for line in "${selected[@]}"; do
+    tools+=("${line%%$'\t'*}")
+  done
+fi
+
+read -r -p "Install ${tools[*]}? [y/N] " reply || exit 0
+[[ $reply =~ ^[Yy]$ ]] || exit 0
+
+status=0
+for tool in "${tools[@]}"; do
+  install_tool "$tool" || status=$?
+done
+
+pause
+exit "$status"

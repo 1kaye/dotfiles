@@ -27,11 +27,6 @@ hl.config({
   },
 })
 
--- Foot applies its scrollback multiplier only to wheel clicks, not touchpad
--- scrolling, so boost touchpad scroll speed for foot and floating TUIs.
-hl.window_rule({ match = { class = "foot" }, scroll_touchpad = 1.5 })
-hl.window_rule({ match = { class = "TUI\\..*", initial_title = "foot" }, scroll_touchpad = 1.5 })
-
 -- Three-finger gestures: switch workspaces or toggle main menu.
 hl.gesture({
   fingers = 3,
@@ -51,7 +46,7 @@ hl.gesture({
   fingers = 3,
   direction = "down",
   action = function()
-    hl.exec_cmd("qs ipc call menu toggle root || wofi --show drun")
+    hl.exec_cmd("qs ipc call menu toggle root")
   end,
 })
 

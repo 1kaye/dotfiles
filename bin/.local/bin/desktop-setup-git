@@ -1,0 +1,47 @@
+#!/bin/bash
+
+# Interactive prompt to view and set global git user.name and user.email.
+# Usage: desktop-setup-git
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "Error: 'git' is required but not installed." >&2
+  pause
+  exit 1
+fi
+
+cur_name=$(git config --global --get user.name 2>/dev/null || true)
+cur_email=$(git config --global --get user.email 2>/dev/null || true)
+
+echo "Git Global Identity"
+echo "  Current user.name : ${cur_name:-(not set)}"
+echo "  Current user.email: ${cur_email:-(not set)}"
+echo
+echo "Press Enter to keep the current value."
+echo
+
+read -r -p "user.name [${cur_name}]: " new_name || exit 0
+read -r -p "user.email [${cur_email}]: " new_email || exit 0
+
+new_name="${new_name:-$cur_name}"
+new_email="${new_email:-$cur_email}"
+
+if [[ -n $new_name ]]; then
+  git config --global user.name "$new_name"
+fi
+if [[ -n $new_email ]]; then
+  git config --global user.email "$new_email"
+fi
+
+echo
+echo "Updated Git Global Identity:"
+echo "  user.name : $(git config --global --get user.name 2>/dev/null || echo '(not set)')"
+echo "  user.email: $(git config --global --get user.email 2>/dev/null || echo '(not set)')"
+pause

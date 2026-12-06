@@ -5,7 +5,7 @@
 #   --records                  Output TSV: <display>\t<dispatcher>\t<arg>
 #   --print | -p               Output formatted display lines
 #   --dispatch <disp> <arg>    Execute the selected binding
-#   (no args)                  Open Quickshell keybindings menu or wofi fallback
+#   (no args)                  Open Quickshell keybindings menu
 
 # `hyprctl binds` cannot report what a Lua bind runs: Hyprland 0.56 reports it as
 # dispatcher __lua, 0.57 as HL.Dispatcher(<name>) or function: 0x... with a
@@ -776,15 +776,5 @@ elif [[ ${1:-} == "--dispatch" ]]; then
 elif command -v qs >/dev/null 2>&1 && qs ipc call menu toggle keybindings >/dev/null 2>&1; then
   :
 else
-  records=$(output_binding_records)
-  selection=$(cut -f1 <<<"$records" |
-    wofi --dmenu --prompt 'Keybindings' --width 800 --height 500)
-
-  if [[ -n $selection ]]; then
-    record=$(awk -F '\t' -v selection="$selection" '$1 == selection { print; exit }' <<<"$records")
-    dispatcher=$(cut -f2 <<<"$record")
-    arg=$(cut -f3- <<<"$record")
-
-    dispatch_binding "$dispatcher" "$arg"
-  fi
+  output_keybindings
 fi

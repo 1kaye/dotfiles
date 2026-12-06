@@ -1,0 +1,48 @@
+#!/bin/bash
+
+# Interactive AUR package installer (fzf + yay/paru).
+# Usage: desktop-pkg-aur-install
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+if command -v yay >/dev/null 2>&1; then
+  aur_helper="yay"
+elif command -v paru >/dev/null 2>&1; then
+  aur_helper="paru"
+else
+  echo "Error: neither 'yay' nor 'paru' is installed." >&2
+  pause
+  exit 1
+fi
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "Error: 'fzf' is required but not installed." >&2
+  pause
+  exit 1
+fi
+
+mapfile -t pkgs < <(
+  "$aur_helper" -Slqa | awk 'NR==FNR{a[$0]=1;next} !($0 in a)' <(pacman -Qq) - | fzf \
+    --multi \
+    --preview "$aur_helper -Si {1}" \
+    --preview-window='down:65%:wrap' \
+    --height=100% \
+    --border \
+    --prompt="Install AUR ($aur_helper) > " || true
+)
+
+(( ${#pkgs[@]} > 0 )) || exit 0
+
+read -r -p "Install ${pkgs[*]} via $aur_helper? [y/N] " reply || exit 0
+[[ $reply =~ ^[Yy]$ ]] || exit 0
+
+status=0
+"$aur_helper" -S --needed -- "${pkgs[@]}" || status=$?
+pause
+exit "$status"

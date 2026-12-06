@@ -1,0 +1,43 @@
+#!/bin/bash
+
+# Interactive official Arch package installer (fzf + pacman).
+# Usage: desktop-pkg-install
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+require_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "Error: '$1' is required but not installed." >&2
+    pause
+    exit 1
+  fi
+}
+
+require_cmd pacman
+require_cmd fzf
+
+mapfile -t pkgs < <(
+  pacman -Slq | awk 'NR==FNR{a[$0]=1;next} !($0 in a) && !seen[$0]++' <(pacman -Qq) - | fzf \
+    --multi \
+    --preview 'pacman -Si {1}' \
+    --preview-window='down:65%:wrap' \
+    --height=100% \
+    --border \
+    --prompt='Install package > ' || true
+)
+
+(( ${#pkgs[@]} > 0 )) || exit 0
+
+read -r -p "Install ${pkgs[*]}? [y/N] " reply || exit 0
+[[ $reply =~ ^[Yy]$ ]] || exit 0
+
+status=0
+sudo pacman -S --needed -- "${pkgs[@]}" || status=$?
+pause
+exit "$status"

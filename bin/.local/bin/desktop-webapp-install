@@ -1,0 +1,98 @@
+#!/bin/bash
+
+# Create a .desktop launcher entry for a web app (launched via brave-origin --app).
+# Usage: desktop-webapp-install [name] [url] [icon]
+
+set -euo pipefail
+
+apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+interactive=false
+
+pause() {
+  if [[ $interactive == "true" ]]; then
+    echo
+    read -n1 -r -p "Press any key to close..." || true
+    echo
+  fi
+}
+
+trim() {
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf '%s' "$v"
+}
+
+escape_desktop_exec_dq() {
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  v="${v//\$/\\\$}"
+  v="${v//\`/\\\`}"
+  v="${v//%/%%}"
+  printf '%s' "$v"
+}
+
+if (( $# >= 2 )); then
+  name=$(trim "$1")
+  url=$(trim "$2")
+  icon=$(trim "${3:-web-browser}")
+else
+  interactive=true
+  echo "Install Web App"
+  echo
+  read -r -p "App Name: " name || exit 0
+  read -r -p "URL: " url || exit 0
+  read -r -p "Icon [web-browser]: " icon || icon=""
+  name=$(trim "$name")
+  url=$(trim "$url")
+  icon=$(trim "${icon:-web-browser}")
+fi
+
+if [[ -z $name || -z $url ]]; then
+  echo "Error: App Name and URL are required." >&2
+  pause
+  exit 1
+fi
+
+[[ -n $icon ]] || icon="web-browser"
+if [[ ! $url =~ ^[a-zA-Z][a-zA-Z0-9+.-]*:// ]]; then
+  url="https://$url"
+fi
+
+slug=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')
+if [[ -z $slug ]]; then
+  echo "Error: could not derive a valid filename slug from '$name'." >&2
+  pause
+  exit 1
+fi
+
+mkdir -p "$apps_dir"
+if [[ $interactive == "true" ]]; then
+  read -r -p "Create web app '$name' ($url)? [y/N] " reply || exit 0
+  [[ $reply =~ ^[Yy]$ ]] || exit 0
+fi
+desktop_file="$apps_dir/webapp-${slug}.desktop"
+escaped_url=$(escape_desktop_exec_dq "$url")
+
+cat >"$desktop_file" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=$name
+Comment=Web App ($url)
+Exec=brave-origin --app="$escaped_url"
+Icon=$icon
+Terminal=false
+Categories=Network;WebBrowser;
+StartupNotify=true
+StartupWMClass=webapp-$slug
+X-Desktop-Kind=webapp
+EOF
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+fi
+
+echo "Created $desktop_file"
+pause

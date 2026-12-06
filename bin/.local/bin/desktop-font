@@ -1,0 +1,55 @@
+#!/bin/bash
+
+# Manage the desktop monospace font alias via fontconfig.
+# Usage: desktop-font [current|list|set <family>]
+
+set -euo pipefail
+
+FONTCONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/fontconfig/fonts.conf"
+
+escape_xml() {
+  local s="$1"
+  s="${s//&/&amp;}"
+  s="${s//</&lt;}"
+  s="${s//>/&gt;}"
+  printf '%s' "$s"
+}
+
+cmd="${1:-current}"
+case "$cmd" in
+  current)
+    fc-match -f '%{family[0]}\n' monospace
+    ;;
+  list)
+    fc-list :spacing=100 family | awk -F, '{print $1}' | grep -vE '^(Noto Color Emoji|Noto Sans SignWriting)$' | sort -u
+    ;;
+  set)
+    shift
+    family="${*:-}"
+    if [[ -z $family ]]; then
+      echo "Usage: desktop-font set <family>" >&2
+      exit 2
+    fi
+    mkdir -p "$(dirname -- "$FONTCONFIG_FILE")"
+    escaped=$(escape_xml "$family")
+    cat >"$FONTCONFIG_FILE" <<EOF
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <alias>
+    <family>monospace</family>
+    <prefer>
+      <family>$escaped</family>
+    </prefer>
+  </alias>
+</fontconfig>
+EOF
+    if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v gsettings >/dev/null 2>&1; then
+      gsettings set org.gnome.desktop.interface monospace-font-name "$family 11" >/dev/null 2>&1 || true
+    fi
+    ;;
+  *)
+    echo "Usage: desktop-font [current|list|set <family>]" >&2
+    exit 2
+    ;;
+esac

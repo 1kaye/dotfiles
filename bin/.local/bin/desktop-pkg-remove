@@ -1,0 +1,40 @@
+#!/bin/bash
+
+# Interactive installed package remover (fzf + pacman).
+# Usage: desktop-pkg-remove
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+require_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "Error: '$1' is required but not installed." >&2
+    pause
+    exit 1
+  fi
+}
+
+require_cmd pacman
+require_cmd fzf
+
+mapfile -t pkgs < <(
+  pacman -Qq | fzf \
+    --multi \
+    --preview 'pacman -Qi {1}' \
+    --preview-window='down:65%:wrap' \
+    --height=100% \
+    --border \
+    --prompt='Remove package > ' || true
+)
+
+(( ${#pkgs[@]} > 0 )) || exit 0
+
+status=0
+sudo pacman -Rns -- "${pkgs[@]}" || status=$?
+pause
+exit "$status"

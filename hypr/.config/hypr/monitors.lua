@@ -42,6 +42,13 @@ local STATE_DIR = state_home .. "/desktop/monitors"
 local STATE_FILE = STATE_DIR .. "/workspaces"
 local MERGED_FILE = STATE_DIR .. "/workspaces-merged"
 local SETTINGS_FILE = STATE_DIR .. "/settings"
+local TOGGLES_DIR = state_home .. "/desktop/toggles"
+local MIRROR_FLAG = TOGGLES_DIR .. "/internal-monitor-mirror"
+local runtime_dir = os.getenv("XDG_RUNTIME_DIR")
+if not runtime_dir or runtime_dir == "" then
+  runtime_dir = "/tmp"
+end
+local CLAMSHELL_FLAG = runtime_dir .. "/desktop-internal-monitor-clamshell"
 
 local M = { slots = SLOTS }
 
@@ -814,22 +821,123 @@ function monitor_settings.update_gdk_scale()
   end
 end
 
+local function valid_connector(name)
+  return type(name) == "string" and name:match("^[A-Za-z0-9._-]+$") ~= nil
+end
+
+local function load_mirror_state()
+  local by_ext = {}
+  local list = {}
+  local file = io.open(MIRROR_FLAG, "r")
+  if not file then
+    return by_ext, list
+  end
+
+  for line in file:lines() do
+    local clean = line:gsub("\r$", "")
+    if clean ~= "" then
+      local ext, src = clean:match("^([^\t]+)\t([^\t]+)$")
+      if not ext then
+        ext = clean
+        src = nil
+      end
+      if valid_connector(ext) and (not src or valid_connector(src)) then
+        if not by_ext[ext] then
+          by_ext[ext] = src or true
+          list[#list + 1] = { external = ext, internal = src }
+        end
+      end
+    end
+  end
+
+  file:close()
+  return by_ext, list
+end
+
+local function load_clamshell_state()
+  local file = io.open(CLAMSHELL_FLAG, "r")
+  if not file then
+    return nil
+  end
+  local line = file:read("*l")
+  file:close()
+  if not line then
+    return nil
+  end
+  local name = line:gsub("\r$", "")
+  if valid_connector(name) then
+    return name
+  end
+  return nil
+end
+
+local function resolve_internal_name(all_monitors)
+  for _, monitor in ipairs(all_monitors) do
+    if is_internal(monitor) then
+      return monitor.name
+    end
+  end
+  for connector in pairs(current) do
+    if connector:match("^eDP") or connector:match("^LVDS") or connector:match("^DSI") then
+      return connector
+    end
+  end
+  return nil
+end
+
 function monitor_settings.apply(opts)
   opts = opts or {}
   local saved, order = load_settings()
+  local all_monitors = hl.get_monitors()
   local monitors = connected(opts.gone)
+  local mirrored_by_ext, mirrored_list = load_mirror_state()
+  local clamshell_output = load_clamshell_state()
 
-  if #monitors > 0 then
-    local identities = identities_of(monitors)
-    for _, monitor in ipairs(monitors) do
+  -- Safety check: never honor clamshell disable unless another output exists.
+  if clamshell_output and #all_monitors > 0 then
+    local has_other = false
+    for _, monitor in ipairs(all_monitors) do
+      if monitor.name ~= clamshell_output and monitor.name ~= opts.gone and monitor.name ~= "FALLBACK" then
+        has_other = true
+        break
+      end
+    end
+    if not has_other then
+      clamshell_output = nil
+    end
+  end
+
+  -- Clamshell and mirroring are mutually exclusive (cannot mirror a disabled panel).
+  if clamshell_output then
+    mirrored_by_ext = {}
+    mirrored_list = {}
+  end
+
+  local active_monitors = {}
+  for _, monitor in ipairs(monitors) do
+    if not mirrored_by_ext[monitor.name] and monitor.name ~= clamshell_output then
+      active_monitors[#active_monitors + 1] = monitor
+    end
+  end
+
+  local covered_identities = {}
+  local connector_by_identity = {}
+  for connector, identity in pairs(current) do
+    connector_by_identity[normalize_identity(identity)] = connector
+  end
+
+  if #active_monitors > 0 then
+    local identities = identities_of(active_monitors)
+    for _, monitor in ipairs(active_monitors) do
+      local identity = normalize_identity(identities[monitor.name])
+      covered_identities[identity] = true
       if not opts.target or monitor.name == opts.target then
-        local identity = normalize_identity(identities[monitor.name])
         local entry = saved[identity]
         if entry then
           local spec = {
             output = monitor.name,
             mode = entry.mode ~= "" and entry.mode or "preferred",
-            position = (#monitors > 1 and entry.position ~= "") and entry.position or "auto",
+            position = (#active_monitors > 1 and entry.position ~= "") and entry.position or "auto",
             scale = entry.scale or "auto",
           }
           if entry.transform ~= nil then
@@ -842,37 +950,73 @@ function monitor_settings.apply(opts)
         end
       end
     end
-  else
-    -- Early startup before outputs are enumerated: declare rules by physical
-    -- EDID description (or last-known connector for duplicate models) so
-    -- monitors boot directly into their saved mode, refresh rate, and scale.
-    local connector_by_identity = {}
-    for connector, identity in pairs(current) do
-      connector_by_identity[normalize_identity(identity)] = connector
-    end
+  end
 
+  -- At config load / full reload time (no opts.only_if_changed and no opts.target),
+  -- also register saved rules by physical EDID description for any display not
+  -- currently enabled (early startup, hotplug, or returning from un-mirror / clamshell)
+  -- so it comes up directly into its saved mode, position, scale, and transform.
+  if not opts.only_if_changed and not opts.target then
     for _, identity in ipairs(order) do
-      local entry = saved[identity]
-      local output = nil
-      if not identity:match(" #%d+$") then
-        output = "desc:" .. identity
-      elseif connector_by_identity[identity] then
-        output = connector_by_identity[identity]
-      end
+      if not covered_identities[identity] then
+        local known_conn = connector_by_identity[identity]
+        if (not known_conn or (not mirrored_by_ext[known_conn] and known_conn ~= clamshell_output)) then
+          local entry = saved[identity]
+          local output = nil
+          if not identity:match(" #%d+$") then
+            output = "desc:" .. identity
+          elseif known_conn then
+            output = known_conn
+          end
 
-      if output then
-        local spec = {
-          output = output,
-          mode = entry.mode ~= "" and entry.mode or "preferred",
-          position = entry.position ~= "" and entry.position or "auto",
-          scale = entry.scale or "auto",
-        }
-        if entry.transform ~= nil then
-          spec.transform = entry.transform
+          if output then
+            local spec = {
+              output = output,
+              mode = entry.mode ~= "" and entry.mode or "preferred",
+              position = entry.position ~= "" and entry.position or "auto",
+              scale = entry.scale or "auto",
+            }
+            if entry.transform ~= nil then
+              spec.transform = entry.transform
+            end
+            hl.monitor(spec)
+          end
         end
-        hl.monitor(spec)
       end
     end
+  end
+
+  -- Apply active mirror rules after saved settings so reloads preserve mirror mode.
+  if #mirrored_list > 0 then
+    local fallback_internal = resolve_internal_name(all_monitors)
+    local by_name = {}
+    for _, monitor in ipairs(all_monitors) do
+      by_name[monitor.name] = monitor
+    end
+    for _, item in ipairs(mirrored_list) do
+      local ext = item.external
+      local src = item.internal or fallback_internal
+      if src and src ~= ext and (not opts.target or opts.target == ext) then
+        local existing = by_name[ext]
+        if not opts.only_if_changed or not (existing and existing.is_mirror) then
+          hl.monitor({
+            output = ext,
+            mode = "preferred",
+            position = "auto",
+            scale = 1,
+            mirror = src,
+          })
+        end
+      end
+    end
+  end
+
+  -- Apply clamshell disable rule when lid is closed and docked to an external display.
+  if clamshell_output and (not opts.target or opts.target == clamshell_output) then
+    hl.monitor({
+      output = clamshell_output,
+      disabled = true,
+    })
   end
 
   monitor_settings.update_gdk_scale()
@@ -902,7 +1046,7 @@ end)
 
 hl.on("monitor.added", function(monitor)
   local name = monitor and monitor.name
-  monitor_settings.apply({ target = name, only_if_changed = true })
+  monitor_settings.apply({ only_if_changed = true })
   M.reconcile(name)
 end)
 

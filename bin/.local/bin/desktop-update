@@ -1,0 +1,44 @@
+#!/bin/bash
+
+# Update Arch/AUR packages and mise runtimes.
+# Usage: desktop-update
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+status=0
+
+if command -v yay >/dev/null 2>&1; then
+  echo "==> Updating system packages (yay)..."
+  yay -Syu || status=$?
+elif command -v paru >/dev/null 2>&1; then
+  echo "==> Updating system packages (paru)..."
+  paru -Syu || status=$?
+elif command -v pacman >/dev/null 2>&1; then
+  echo "==> Updating system packages (pacman)..."
+  sudo pacman -Syu || status=$?
+else
+  echo "Error: no supported package manager (yay, paru, pacman) found." >&2
+  status=1
+fi
+
+mise_bin=""
+if command -v mise >/dev/null 2>&1; then
+  mise_bin=$(command -v mise)
+elif [[ -x "$HOME/.local/bin/mise" ]]; then
+  mise_bin="$HOME/.local/bin/mise"
+fi
+
+if (( status == 0 )) && [[ -n $mise_bin ]]; then
+  echo
+  echo "==> Upgrading mise runtimes..."
+  "$mise_bin" upgrade || status=$?
+fi
+
+pause
+exit "$status"

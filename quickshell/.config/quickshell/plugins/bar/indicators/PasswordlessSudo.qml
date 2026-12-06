@@ -73,7 +73,7 @@ BarIndicator {
     if (root.granted) {
       if (!disableProc.running) disableProc.running = true
     } else if (root.bar.shell && typeof root.bar.shell.summon === "function") {
-      root.bar.shell.summon("desktop.menu", JSON.stringify({ menu: "passwordless-sudo" }))
+      root.bar.shell.summon("desktop.toggle", JSON.stringify({ subview: "passwordless-sudo" }))
     } else {
       Util.execArgv(["qs", "ipc", "call", "menu", "open", "passwordless-sudo"])
     }

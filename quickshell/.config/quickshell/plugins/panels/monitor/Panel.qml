@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Ui
@@ -62,7 +63,7 @@ Panel {
   // display's rotate menu from anywhere, which j/k and Enter then walk.
   // Mouse hover on a target updates root state via the components' `hovered`
   // signal so keyboard cursor and pointer share one highlight.
-  readonly property var scalePresets: ["1", "1.25", "1.6", "2", "3", "4"]
+  readonly property var scalePresets: ["1", "1.25", "1.6", "2", "3"]
   // One entry per display that's on, in Hyprland's order, with the scales its
   // mode can reach and the resolutions it offers. Brightness stays out of it,
   // in brightnessLevels, so a slider moving doesn't rebuild the picker.
@@ -364,16 +365,23 @@ Panel {
     })
   }
 
+  function closeAllPopouts() {
+    root.close()
+    if (bar && bar.activePopout && bar.activePopout !== root && typeof bar.activePopout.close === "function") {
+      bar.activePopout.close()
+    }
+  }
+
   ShellIpc {
     target: "desktop.monitor"
 
     function brightness(percent: string): string { return root.brightnessIpc(percent) }
     function state(): string { return root.stateIpc() }
     function open() { root.open() }
-    function close() { root.close() }
+    function close() { root.closeAllPopouts() }
     function toggle() { root.toggle() }
     function show() { root.open() }
-    function hide() { root.close() }
+    function hide() { root.closeAllPopouts() }
   }
 
   function refresh() {
@@ -532,6 +540,7 @@ Panel {
     if (enabled === mirrorEnabled) return
     pendingMirror = enabled ? "on" : "off"
     mirrorSettle.restart()
+    root.closeAllPopouts()
     runAction(["hypr-monitor-mirror", enabled ? "on" : "off"])
   }
 
@@ -833,6 +842,7 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: Quickshell.screens.length > 1 ? "󰍺" : "󰍹"
+    tooltipText: root.brightnessAvailable ? "Display: " + Commons.I18n.formatNumber(root.brightnessPercent) + "%" : "Display"
     onPressed: function(b) { root.toggle() }
     onWheelMoved: function(delta) {
       if (!root.brightnessAvailable) return
@@ -1169,13 +1179,10 @@ Panel {
               fontFamily: root.bar.fontFamily
             }
 
-            Grid {
+            RowLayout {
               id: scaleGrid
               width: parent.width
-              columns: Math.max(1, root.current ? root.current.scales.length : 1)
               spacing: Style.spacing.xs
-
-              readonly property real cellWidth: (width - spacing * (columns - 1)) / columns
 
               Repeater {
                 model: root.current ? root.current.scales : []
@@ -1186,7 +1193,9 @@ Panel {
 
                   scaleValue: modelData
                   scaleIndex: index
-                  width: scaleGrid.cellWidth
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.minimumWidth: 0
                 }
               }
             }

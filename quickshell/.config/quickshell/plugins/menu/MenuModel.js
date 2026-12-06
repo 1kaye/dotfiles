@@ -482,26 +482,10 @@ function displayRow(items, itemOrder, checkedResults, disabledResults, entry, de
 // cached while one expression runs lives in that subshell only, so a lazy
 // memo never survives to the expression after it.
 var GUARD_READERS = [
-  "desktop-bar background",
-  "desktop-bar get desktop.power showPercentage",
-  "desktop-bar get desktop.clock format",
-  "desktop-bar get desktop.clock verticalFormat",
-  "desktop-bar position",
-  "desktop-boot-backend",
-  "desktop-channel-current",
-  "desktop-default-agent",
-  "desktop-default-browser",
-  "desktop-default-editor",
-  "desktop-default-terminal",
-  "desktop-default-dictation",
+  "battery-limit status",
   "desktop-dns",
-  "desktop-dock background",
-  "desktop-dock position",
-  "desktop-dock visibility",
-  "desktop-hyprland-corners",
   "hypr-window-transparency",
   "hypr-workspace-layout-current",
-  "desktop-region",
   "qs ipc call notifications isDnd",
   "toggle-nightlight --status"
 ]

@@ -36,13 +36,12 @@ Item {
   }
 
   function pickPreset() {
-    var presets = ["expand", "construct", "wireframe"]
+    var presets = ["k_to_kaye", "stencil", "wire_scan", "shutter", "cascade", "decrypt", "glitch", "radar", "echo"]
     return presets[Math.floor(Math.random() * presets.length)]
   }
 
   function durationForPreset(name) {
-    var base = name === "wireframe" ? 1920 : (name === "construct" ? 1820 : 1450)
-    return Math.max(100, Math.round(base * animationSpeed))
+    return 1800
   }
 
   function show() {
@@ -139,7 +138,7 @@ Item {
           active: panel.showLogoHere
           anchors.centerIn: parent
 
-          sourceComponent: KayeAnimatedLogo {
+          sourceComponent: KayeWordmark {
             id: animLogo
             readonly property real dpr: Math.max(1, panel.screen ? panel.screen.devicePixelRatio : 1)
             readonly property real physH: panel.screen ? Math.round(panel.screen.height * dpr) : 1080
@@ -149,22 +148,12 @@ Item {
 
             width: (520.0 * vbScale) / dpr
             height: (140.0 * vbScale) / dpr
-            color: "#eaeaea"
-            autoPlay: false
-            speedMultiplier: root.animationSpeed
-            startDelayMs: root.settleDelayMs
-            forcedPreset: root.activePreset
-
-            Component.onCompleted: {
-              if (root.animTriggered) playRandomOnce()
-            }
-
-            Connections {
-              target: root
-              function onAnimTriggeredChanged() {
-                if (root.animTriggered) animLogo.playRandomOnce()
-              }
-            }
+            layoutMode: "wordmark"
+            animMode: root.activePreset
+            renderStyle: "solid"
+            fgColor: "#eaeaea"
+            bgColor: "transparent"
+            running: root.animTriggered
           }
         }
       }

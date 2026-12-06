@@ -4,7 +4,7 @@
 -- by standalone Lua tools (e.g. hypr-keybindings).
 local source = debug.getinfo(1, "S").source
 local config_dir = source:match("^@(.+)/[^/]+$")
-  or ((os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")) .. "/hypr")
+    or ((os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")) .. "/hypr")
 
 if not package.path:find(config_dir .. "/?.lua", 1, true) then
   package.path = config_dir .. "/?.lua;" .. config_dir .. "/?/init.lua;" .. package.path
@@ -20,7 +20,6 @@ require("monitors")
 require("looknfeel")
 require("input")
 require("windows")
-require("imv")
-require("mpv")
+require("apps")
 require("bindings")
 require("autostart")

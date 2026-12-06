@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop.toggle",
+  "name": "Toggle",
+  "version": "1.0.0",
+  "author": "Desktop",
+  "description": "Quick toggles for desktop features and system state",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Toggle.qml"
+  }
+}

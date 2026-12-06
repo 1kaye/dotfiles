@@ -66,7 +66,132 @@ BarWidget {
     return active > 0 ? root.blockOf(active) : 0
   }
 
+  // Quickshell 0.3.2 ignores changeworkspaceid and Hyprland.refreshWorkspaces()
+  // does not purge old workspace IDs after an in-place renumber (which emits no
+  // destroyworkspacev2). Track retired IDs until Hyprland reports the ID again.
+  property var retiredWorkspaceIds: ({})
+
+  function parsePositiveInt(text) {
+    var trimmed = String(text || "").trim()
+    if (!/^\d+$/.test(trimmed)) return -1
+    var value = parseInt(trimmed, 10)
+    return value > 0 ? value : -1
+  }
+
+  function parseEventWorkspaceId(name, data) {
+    var raw = String(data || "")
+    if (!raw) return -1
+    var token = ""
+    if (name === "focusedmonv2") {
+      var comma = raw.lastIndexOf(",")
+      if (comma === -1) return -1
+      token = raw.slice(comma + 1)
+    } else {
+      var firstComma = raw.indexOf(",")
+      token = firstComma === -1 ? raw : raw.slice(0, firstComma)
+    }
+    return root.parsePositiveInt(token)
+  }
+
+  function retireWorkspaceId(oldId, newId) {
+    var next = Object.assign({}, root.retiredWorkspaceIds)
+    var changed = false
+    if (oldId > 0 && newId > 0 && oldId !== newId && !next[oldId]) {
+      next[oldId] = true
+      changed = true
+    }
+    if (newId > 0 && next[newId]) {
+      delete next[newId]
+      changed = true
+    }
+    if (changed) root.retiredWorkspaceIds = next
+  }
+
+  function clearRetiredWorkspaceId(id) {
+    if (id <= 0 || !root.retiredWorkspaceIds[id]) return
+    var next = Object.assign({}, root.retiredWorkspaceIds)
+    delete next[id]
+    root.retiredWorkspaceIds = next
+  }
+
+  function syncRetiredFromPeers() {
+    if (!root.bar || typeof root.bar.moduleWidgets !== "function") return
+    var items = root.bar.moduleWidgets(root.moduleName)
+    var merged = Object.assign({}, root.retiredWorkspaceIds)
+    var changed = false
+    for (var i = 0; i < items.length; i++) {
+      var peer = items[i]
+      if (!peer || peer === root || !peer.retiredWorkspaceIds) continue
+      for (var key in peer.retiredWorkspaceIds) {
+        if (peer.retiredWorkspaceIds[key] && !merged[key]) {
+          merged[key] = true
+          changed = true
+        }
+      }
+    }
+    if (changed) root.retiredWorkspaceIds = merged
+  }
+
+  property int reconcileGeneration: 0
+  property int reconcileProcGeneration: 0
+  property var confirmedGuestIds: ({})
+
+  function isReconcileLeader() {
+    if (!root.bar || typeof root.bar.moduleWidgets !== "function") return true
+    var items = root.bar.moduleWidgets(root.moduleName)
+    return items.length === 0 || items[0] === root
+  }
+
+  function retiredMapsEqual(a, b) {
+    for (var key in a) {
+      if (a[key] && !b[key]) return false
+    }
+    for (var key2 in b) {
+      if (b[key2] && !a[key2]) return false
+    }
+    return true
+  }
+
+  function applyLiveWorkspaceIds(liveIds, liveMonitors) {
+    var next = {}
+    var nextGuests = {}
+    var values = Hyprland.workspaces.values
+    for (var i = 0; i < values.length; i++) {
+      var id = values[i].id
+      if (id > 0 && !liveIds[id]) next[id] = true
+    }
+    if (liveMonitors) {
+      for (var idKey in liveMonitors) {
+        var wid = Number(idKey)
+        if (wid > 0 && root.blockOf(wid) !== root.block && liveMonitors[idKey] === root.monitorName) {
+          nextGuests[wid] = true
+        }
+      }
+    }
+    if (!root.retiredMapsEqual(root.retiredWorkspaceIds, next)) {
+      root.retiredWorkspaceIds = next
+    }
+    if (!root.retiredMapsEqual(root.confirmedGuestIds, nextGuests)) {
+      root.confirmedGuestIds = nextGuests
+    }
+  }
+
+  function broadcastLiveWorkspaceIds(liveIds, liveMonitors) {
+    var items = root.bar && typeof root.bar.moduleWidgets === "function"
+      ? root.bar.moduleWidgets(root.moduleName) : [root]
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && typeof items[i].applyLiveWorkspaceIds === "function") {
+        items[i].applyLiveWorkspaceIds(liveIds, liveMonitors)
+      }
+    }
+  }
+
+  function scheduleReconcile() {
+    if (root.isReconcileLeader()) reconcileTimer.restart()
+  }
+
   function workspaceById(id) {
+    if (root.retiredWorkspaceIds[id]) return null
     var values = Hyprland.workspaces.values
     for (var i = 0; i < values.length; i++) {
       if (values[i].id === id) return values[i]
@@ -82,15 +207,16 @@ BarWidget {
     var base = root.block * root.slots
     var ids = [base + 1, base + 2, base + 3, base + 4, base + 5]
     var guests = []
+    var retired = root.retiredWorkspaceIds
     var values = Hyprland.workspaces.values
 
     for (var i = 0; i < values.length; i++) {
       var id = values[i].id
-      if (id <= 0) continue
+      if (id <= 0 || retired[id]) continue
       if (root.blockOf(id) === root.block) {
         if (ids.indexOf(id) === -1) ids.push(id)
-      } else if (values[i].monitor && values[i].monitor.name === root.monitorName) {
-        guests.push(id)
+      } else if (root.confirmedGuestIds[id] && values[i].monitor && values[i].monitor.name === root.monitorName) {
+        if (guests.indexOf(id) === -1) guests.push(id)
       }
     }
 
@@ -129,15 +255,13 @@ BarWidget {
     if (target !== ids[index]) root.focusWorkspace(target)
   }
 
-  // The workspace each monitor shows carries its layout: a square tiles, a
-  // circle scrolls, and a triangle floats. Clicking it cycles to the next one,
-  // as Super + L does.
-  property string activeMode: "dwindle"
+  // The workspace each monitor shows carries its layout: a circle scrolls and
+  // a square tiles. Clicking it toggles between them, as Super + L does.
+  property string activeMode: "scrolling"
   property bool modeStale: false
 
   function modeGlyph(mode) {
     if (mode === "scrolling") return "󰝥"
-    if (mode === "floating") return "󰔶"
     return "󱓻"
   }
 
@@ -185,7 +309,11 @@ BarWidget {
     root.bar.run(command)
   }
 
-  Component.onCompleted: refresh()
+  Component.onCompleted: {
+    syncRetiredFromPeers()
+    scheduleReconcile()
+    refresh()
+  }
   onMonitorChanged: root.showActiveMode()
 
   Connections {
@@ -197,7 +325,28 @@ BarWidget {
     target: Hyprland
     function onRawEvent(event) {
       var name = event ? String(event.name) : ""
+      var data = event ? String(event.data || "") : ""
       if (name === "configreloaded") root.refresh()
+
+      if (name === "changeworkspaceid") {
+        root.reconcileGeneration++
+        var parts = data.split(",")
+        if (parts.length >= 2) {
+          var oldId = root.parsePositiveInt(parts[0])
+          var newId = root.parsePositiveInt(parts[1])
+          root.retireWorkspaceId(oldId, newId)
+          if (oldId > 0) delete root.modeCache[oldId]
+          if (newId > 0) delete root.modeCache[newId]
+        }
+      } else if (name === "createworkspacev2"
+        || name === "workspacev2"
+        || name === "focusedmonv2"
+        || name === "moveworkspacev2"
+        || name === "destroyworkspacev2") {
+        root.reconcileGeneration++
+        root.clearRetiredWorkspaceId(root.parseEventWorkspaceId(name, data))
+      }
+
       // Quickshell credits every workspace switch to the focused monitor, as
       // the event doesn't say which one switched, and misses the workspace a
       // monitor falls back to when its own is moved away. Moving workspaces
@@ -208,6 +357,54 @@ BarWidget {
       if (switched || name === "moveworkspacev2" || name === "changeworkspaceid") {
         Hyprland.refreshMonitors()
         Hyprland.refreshWorkspaces()
+        if (name === "changeworkspaceid") Hyprland.refreshToplevels()
+      }
+      if (name === "moveworkspacev2" || name === "changeworkspaceid") {
+        root.scheduleReconcile()
+      }
+    }
+  }
+
+  Timer {
+    id: reconcileTimer
+    interval: 150
+    repeat: false
+    onTriggered: {
+      if (reconcileProc.running) {
+        reconcileTimer.restart()
+        return
+      }
+      root.reconcileProcGeneration = root.reconcileGeneration
+      reconcileProc.running = true
+    }
+  }
+
+  Process {
+    id: reconcileProc
+    command: ["hyprctl", "workspaces", "-j"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (root.reconcileProcGeneration !== root.reconcileGeneration) {
+          reconcileTimer.restart()
+          return
+        }
+        var parsed
+        try {
+          parsed = JSON.parse(text)
+        } catch (error) {
+          return
+        }
+        if (!Array.isArray(parsed)) return
+        var liveIds = {}
+        var liveMonitors = {}
+        for (var i = 0; i < parsed.length; i++) {
+          var id = parsed[i] && typeof parsed[i].id === "number" ? parsed[i].id : -1
+          if (id > 0) {
+            liveIds[id] = true
+            if (parsed[i].monitor) liveMonitors[id] = parsed[i].monitor
+          }
+        }
+        root.broadcastLiveWorkspaceIds(liveIds, liveMonitors)
       }
     }
   }

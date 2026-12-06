@@ -1,0 +1,40 @@
+#!/bin/bash
+
+# List and optionally remove orphan Arch packages.
+# Usage: desktop-pkg-orphans
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+if ! command -v pacman >/dev/null 2>&1; then
+  echo "Error: 'pacman' is required but not installed." >&2
+  pause
+  exit 1
+fi
+
+mapfile -t orphans < <(pacman -Qtdq 2>/dev/null || true)
+
+if (( ${#orphans[@]} == 0 )); then
+  echo "No orphan packages found."
+  pause
+  exit 0
+fi
+
+echo "Orphan packages (${#orphans[@]}):"
+printf '  %s\n' "${orphans[@]}"
+echo
+
+read -r -p "Remove these ${#orphans[@]} orphan package(s)? [y/N] " reply || reply=""
+if [[ ! $reply =~ ^[Yy]$ ]]; then
+  exit 0
+fi
+
+status=0
+sudo pacman -Rns -- "${orphans[@]}" || status=$?
+pause
+exit "$status"

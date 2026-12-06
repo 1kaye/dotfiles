@@ -280,7 +280,7 @@ QtObject {
   // component follows the fontconfig alias `desktop-font-set` writes.
   // Themes can override per-token via [font] in shell.toml, but the
   // family stays system-wide.
-  property string fontFamily: "monospace"
+  property string fontFamily: resolvedFontFamily
 
   // The concrete family `monospace` resolves to right now, e.g.
   // "JetBrainsMono Nerd Font". Bind `font.family` to `fontFamily` (so the

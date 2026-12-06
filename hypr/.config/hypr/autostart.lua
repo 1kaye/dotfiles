@@ -15,4 +15,7 @@ hl.on("hyprland.start", function()
 
   -- Start suspend-lock delay inhibitor service so lid-close/suspend always locks cleanly.
   hl.exec_cmd("systemctl --user start desktop-sleep-lock.service")
+
+  -- Start monitor hotplug, clamshell, and ghost-HDMI watchdog service.
+  hl.exec_cmd("systemctl --user start desktop-monitor-watch.service")
 end)

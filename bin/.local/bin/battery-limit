@@ -1,17 +1,16 @@
 #!/bin/bash
 
-# Manage hardware battery charge limit (80% cap, 100% once, or full 100%).
-# Usage: battery-limit [status [--shell]|on|off|once|toggle]
+# Manage hardware battery charge limit (80% cap or full 100%).
+# Usage: battery-limit [status [--shell]|on|off|toggle]
 
 set -euo pipefail
 
 state_dir="${DESKTOP_BATTERY_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/desktop/battery}"
-once_file="$state_dir/top-up-once"
 power_supply_path="${DESKTOP_POWER_SUPPLY_PATH:-/sys/class/power_supply}"
 default_limit=80
 
 usage() {
-  echo "Usage: battery-limit [status [--shell]|on|off|once|toggle]" >&2
+  echo "Usage: battery-limit [status [--shell]|on|off|toggle]" >&2
   exit 2
 }
 
@@ -96,8 +95,6 @@ effective_state() {
     printf 'on\n'
   elif (( enabled_count > 0 )); then
     printf 'mixed\n'
-  elif [[ -f $once_file ]]; then
-    printf 'once\n'
   else
     printf 'off\n'
   fi
@@ -206,28 +203,18 @@ case "$action" in
     ;;
   on)
     apply_threshold true
-    rm -f "$once_file"
     notify_shell
     ;;
   off)
     apply_threshold false
-    rm -f "$once_file"
-    notify_shell
-    ;;
-  once)
-    apply_threshold false
-    mkdir -p "$state_dir"
-    printf '%s\n' "$(date +%s)" >"$once_file"
     notify_shell
     ;;
   toggle)
     cur=$(effective_state)
-    if [[ $cur == "on" || $cur == "once" ]]; then
+    if [[ $cur == "on" ]]; then
       apply_threshold false
-      rm -f "$once_file"
     else
       apply_threshold true
-      rm -f "$once_file"
     fi
     notify_shell
     ;;

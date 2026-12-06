@@ -56,7 +56,7 @@ Item {
     anchors.leftMargin: root.knobSize / 2
     anchors.rightMargin: root.knobSize / 2
     height: root.trackHeight
-    radius: height / 2
+    radius: 0
     color: root.trackColor
   }
 
@@ -81,7 +81,7 @@ Item {
       required property int index
       width: Math.max(1, Style.space(2))
       height: root.trackHeight + Style.space(4)
-      radius: 1
+      radius: 0
       color: root.tickColor
       anchors.verticalCenter: track.verticalCenter
       x: root.trackX(index / (root.tickCount - 1)) - width / 2
@@ -92,20 +92,15 @@ Item {
     id: knob
     width: root.knobSize
     height: root.knobSize
-    radius: root.knobSize / 2
+    radius: 0
     color: root.knobColor
     borderSpec: Border.flat(root.bar ? root.bar.background : "#101315", Math.max(1, Style.space(2)))
     anchors.verticalCenter: track.verticalCenter
-    x: root.trackX(root.progress) - width / 2
-    scale: root._hot ? 1.15 : 1.0
+    x: Math.round(root.trackX(root.progress) - width / 2)
 
     Behavior on x {
       enabled: !root.dragging
       NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic }
-    }
-
-    Behavior on scale {
-      NumberAnimation { duration: Style.duration(110); easing.type: Easing.OutCubic }
     }
   }
 

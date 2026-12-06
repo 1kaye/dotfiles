@@ -21,6 +21,7 @@ Item {
   property string passwordText: ""
   property bool syncingPasswordText: false
   property bool viewReady: false
+  property int logoAnimIndex: 0
 
   readonly property string placeholderText: Commons.I18n.t("lock.enterPassword")
   readonly property int fieldWidth: 381
@@ -142,17 +143,22 @@ Item {
       color: Util.alpha(Commons.Color.background, 0.62)
     }
 
-    Image {
+    KayeWordmark {
+      id: kayeLogo
+      readonly property var animModes: ["k_to_kaye", "stencil", "wire_scan", "shutter", "cascade", "decrypt", "glitch", "radar", "echo"]
+
       anchors.horizontalCenter: parent.horizontalCenter
       anchors.bottom: inputField.top
-      anchors.bottomMargin: Style.space(28)
-      width: Style.space(64)
-      height: Style.space(64)
-      sourceSize.width: Math.round(Style.space(64) * Screen.devicePixelRatio)
-      sourceSize.height: Math.round(Style.space(64) * Screen.devicePixelRatio)
-      source: Qt.resolvedUrl("../../theme/kaye.svg")
-      fillMode: Image.PreserveAspectFit
-      smooth: true
+      anchors.bottomMargin: Style.space(18)
+      width: Style.space(420)
+      height: Style.space(136)
+      layoutMode: "wordmark"
+      animMode: animModes[root.logoAnimIndex % animModes.length]
+      onAnimModeChanged: kayeLogo.elapsedSec = 0
+      renderStyle: "solid"
+      fgColor: Commons.Color.lock.text
+      bgColor: "transparent"
+      running: root.visible
     }
 
     MouseArea {

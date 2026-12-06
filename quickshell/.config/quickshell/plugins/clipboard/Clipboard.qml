@@ -27,9 +27,9 @@ Item {
 
   property string historyPath: Quickshell.env("HOME") + "/.local/state/desktop/clipboard-history.json"
   readonly property string imageDir: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/desktop/clipboard-images"
-  property string captureScript: root.shellRootPath + "/plugins/clipboard/capture.sh"
-  property string persistScript: root.shellRootPath + "/plugins/clipboard/persist.sh"
-  property string sweepScript: root.shellRootPath + "/plugins/clipboard/sweep.sh"
+  property string captureScript: "desktop-clipboard-capture"
+  property string persistScript: "desktop-clipboard-persist"
+  property string sweepScript: "desktop-clipboard-sweep"
   // Shares the [menu] surface tokens — themes that style the menu also
   // style the clipboard. Selected-row colors composed in the
   // singleton so consumers drop them straight into Rectangle bindings.
@@ -364,9 +364,9 @@ Item {
     if (!row) return
     root.opened = false
     if (row.entryType === "image") {
-      Quickshell.execDetached([root.shellRootPath + "/bin/clipboard-paste-file", row.mime, row.path])
+      Quickshell.execDetached(["clipboard-paste-file", row.mime, row.path])
     } else if (row.fullText) {
-      Quickshell.execDetached([root.shellRootPath + "/bin/clipboard-paste-text", "--shift-insert", "--history-index", String(row.historyIndex)])
+      Quickshell.execDetached(["clipboard-paste-text", "--universal", "--history-index", String(row.historyIndex)])
     }
   }
 
@@ -374,9 +374,9 @@ Item {
     if (!row) return
     root.opened = false
     if (row.entryType === "image") {
-      Quickshell.execDetached([root.shellRootPath + "/bin/clipboard-paste-file", "--copy-only", row.mime, row.path])
+      Quickshell.execDetached(["clipboard-paste-file", "--copy-only", row.mime, row.path])
     } else if (row.fullText) {
-      Quickshell.execDetached([root.shellRootPath + "/bin/clipboard-paste-text", "--copy-only", "--history-index", String(row.historyIndex)])
+      Quickshell.execDetached(["clipboard-paste-text", "--copy-only", "--history-index", String(row.historyIndex)])
     }
   }
 
@@ -400,7 +400,7 @@ Item {
   function openSelected(row) {
     if (!row) return
     root.opened = false
-    Quickshell.execDetached([root.shellRootPath + "/bin/clipboard-open", "--history-index", String(row.historyIndex)])
+    Quickshell.execDetached(["clipboard-open", "--history-index", String(row.historyIndex)])
   }
 
   Component.onCompleted: initProc.running = true
@@ -445,7 +445,7 @@ Item {
       "if [[ -L $file ]]; then rm -f -- \"$file\"; fi\n" +
       "had_history=0\n" +
       "if [[ -f $file ]]; then chmod 600 -- \"$file\"; had_history=1; elif [[ ! -e $file ]]; then printf '[]\\n' >\"$file\"; fi\n" +
-      "pkill -f 'wl-paste .*--watch .*/plugins/clipboard/capture\\.sh' || true\n" +
+      "pkill -f 'wl-paste .*--watch .*(plugins/clipboard/capture\\.sh|desktop-clipboard-capture)' || true\n" +
       "if (( had_history )) && [[ -d $dir ]]; then \"$sweep\" \"$file\" \"$dir\" || true; fi\n",
       "desktop-clipboard-init", root.historyPath, root.imageDir, root.sweepScript]
     onExited: {

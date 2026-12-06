@@ -356,10 +356,10 @@ Item {
   // shell started shows up without restarting it.
   readonly property var providers: ({
     "fonts": {
-      script: "current=$(desktop-font-current 2>/dev/null); desktop-font-list 2>/dev/null | while read -r f; do [[ -z $f ]] && continue; printf '%s\\t%s\\t%s\\n' \"$f\" \"$f\" \"$current\"; done",
+      script: "current=$(desktop-font current 2>/dev/null); desktop-font list 2>/dev/null | while read -r f; do [[ -z $f ]] && continue; printf '%s\\t%s\\t%s\\n' \"$f\" \"$f\" \"$current\"; done",
       icon: "",
       volatile: true,
-      actionFor: function(value) { return "desktop-font-set " + Util.shellQuote(value) }
+      actionFor: function(value) { return "desktop-font set " + Util.shellQuote(value) }
     },
     "power-profiles": {
       script: "current=$(powerprofilesctl get 2>/dev/null); power-profile list 2>/dev/null | while read -r p; do [[ -z $p ]] && continue; printf '%s\\t%s\\t%s\\n' \"$p\" \"$p\" \"$current\"; done",
@@ -373,32 +373,6 @@ Item {
         return value
       },
       actionFor: function(value) { return "power-profile set autodetect " + Util.shellQuote(value) }
-    },
-    // Kernel names are package names, the same in every language.
-    "kernels": {
-      script: "current=$(desktop-kernel get 2>/dev/null); desktop-kernel list 2>/dev/null | while read -r k; do [[ -z $k ]] && continue; printf '%s\\t%s\\t%s\\n' \"$k\" \"$k\" \"$current\"; done",
-      icon: "\uf17c",
-      volatile: true,
-      actionFor: function(value) { return "desktop-kernel set " + Util.shellQuote(value) }
-    },
-    // systemd-boot's snapshot entries, newest first, as desktop-boot-sync
-    // published them. Picking one boots it once; it can be restored from there.
-    // On Limine, desktop-snapshot list asks sudo for snapper's table, which a
-    // menu has no terminal for.
-    "snapshots": {
-      script: "[[ $(desktop-boot-backend) == systemd-boot ]] || exit 0; desktop-snapshot list 2>/dev/null | while IFS=$'\\t' read -r n title; do [[ -z $n ]] && continue; printf '%s\\t%s\\t\\n' \"$title\" \"$n\"; done",
-      icon: "\udb80\udc6f",
-      volatile: true,
-      actionFor: function(value) { return "desktop-launch-floating-terminal-with-presentation desktop-snapshot boot " + Util.shellQuote(value) }
-    },
-    // Rows carry a fourth field (the English name) so searching "danish"
-    // finds the row labeled with its native name; mergeProviderRows turns
-    // it into an alias.
-    "languages": {
-      script: "current=$(desktop-language 2>/dev/null); desktop-language list 2>/dev/null | while IFS=$'\\t' read -r name code english; do [[ -z $code ]] && continue; printf '%s\\t%s\\t%s\\t%s\\n' \"$name\" \"$code\" \"$current\" \"$english\"; done",
-      icon: "\uf1ab",
-      volatile: true,
-      actionFor: function(value) { return "desktop-language " + Util.shellQuote(value) }
     }
   })
 
@@ -1623,25 +1597,9 @@ Item {
           radius: root.cornerRadius
           color: "transparent"
 
-          PanelActionButton {
-            id: backButton
-            visible: root.activeMenu !== "root"
-            enabled: !root.deleteConfirmOpen
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            iconText: Commons.I18n.rightToLeft ? "→" : "←"
-            tooltipText: Commons.I18n.t("common.back")
-            foreground: Util.alpha(root.foreground, 0.55)
-            hoverColor: root.selectedText
-            fontFamily: root.fontFamily
-            fontSize: Style.font.heading
-            onClicked: root.goBack()
-          }
-
           FilterInput {
             id: filterInput
-            anchors.left: backButton.visible ? backButton.right : parent.left
-            anchors.leftMargin: backButton.visible ? Style.spacing.sm : 0
+            anchors.left: parent.left
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             keyHandler: keyCatcher

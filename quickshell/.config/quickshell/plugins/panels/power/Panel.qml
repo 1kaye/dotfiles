@@ -33,11 +33,9 @@ Panel {
     return !!(device && device.isPresent)
   }
   readonly property bool chargeLimitSupported: root.batteryInfo.limit_supported === "1"
-  readonly property bool chargeLimitEnabled: root.activeChargeLimit === "on" || root.activeChargeLimit === "once"
+  readonly property bool chargeLimitEnabled: root.activeChargeLimit === "on"
   readonly property real chargeLimitFraction: Model.chargeLimitFraction(root.batteryInfo)
   readonly property string chargeLimitLabel: Model.chargeLimitLabel(root.batteryInfo, Commons.I18n.t, Commons.I18n.formatNumber)
-  readonly property bool showTopUpButton: root.chargeLimitSupported && root.chargeLimitEnabled
-  readonly property bool toppingUpOnce: root.chargeLimitSupported && root.activeChargeLimit === "once"
   readonly property string sleepShort: Model.formatSleepShort(root.batteryInfo, Commons.I18n.formatNumber)
   readonly property string sleepTooltip: Model.formatSleepTooltip(root.batteryInfo, Commons.I18n.formatNumber)
   readonly property bool sleepLowS0ix: Model.isLowS0ix(root.batteryInfo)
@@ -58,7 +56,6 @@ Panel {
       dx,
       dy,
       chargeLimitSupported,
-      showTopUpButton,
       profiles.length
     )
     focusRow = next.focusRow
@@ -68,10 +65,6 @@ Panel {
   function activateCursor() {
     if (focusRow === "limit" && chargeLimitSupported) {
       toggleChargeLimit()
-      return
-    }
-    if (focusRow === "topup" && showTopUpButton) {
-      toggleTopUpOnce()
       return
     }
     if (profileIndex < 0 || profileIndex >= profiles.length) return
@@ -256,8 +249,6 @@ Panel {
     }
     if (next.limit_supported !== "1" && focusRow !== "profile") {
       focusRow = "profile"
-    } else if (focusRow === "topup" && !chargeLimitEnabled) {
-      focusRow = "limit"
     }
   }
 
@@ -291,17 +282,12 @@ Panel {
     if (!mode || limitProc.running || !chargeLimitSupported) return
     chargeLimitError = ""
     activeChargeLimit = mode
-    if (mode === "off" && focusRow === "topup") focusRow = "limit"
     limitProc.command = ["battery-limit", mode]
     limitProc.running = true
   }
 
   function toggleChargeLimit() {
     setChargeLimit(chargeLimitEnabled ? "off" : "on")
-  }
-
-  function toggleTopUpOnce() {
-    setChargeLimit(toppingUpOnce ? "on" : "once")
   }
 
   function togglePercentage() {
@@ -458,7 +444,7 @@ Panel {
     bar: root.bar
     text: root.batteryIcon()
     labelText: root.showPercentage && !vertical ? Commons.I18n.formatNumber(Math.round(root.batteryFraction * 100)) + "%" : ""
-    tooltipText: ""
+    tooltipText: root.batteryPresent ? "Battery: " + Commons.I18n.formatNumber(Math.round(root.batteryFraction * 100)) + "%" : ""
     onPressed: function(b) {
       if (!root.batteryPresent) return
       if (b === Qt.RightButton) root.togglePercentage()
@@ -575,7 +561,7 @@ Panel {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             height: Style.space(8)
-            radius: height / 2
+            radius: 0
             color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.12)
           }
 
@@ -606,7 +592,7 @@ Panel {
             visible: opacity > 0
             width: Math.max(2, Style.space(2))
             height: barTrack.height + Style.space(4)
-            radius: 1
+            radius: 0
             x: Math.round(barTrack.width * (LayoutMirroring.enabled ? 1 - root.chargeLimitFraction : root.chargeLimitFraction)) - width / 2
             anchors.verticalCenter: barTrack.verticalCenter
             color: root.bar.foreground
@@ -758,7 +744,7 @@ Panel {
                   y: -Style.space(2)
                   width: parent.width + 2
                   height: parent.height + Style.space(4)
-                  radius: Style.space(2)
+                  radius: 0
                   color: Qt.rgba(root.bar.foreground.r, root.bar.foreground.g, root.bar.foreground.b, 0.14)
                 }
 
@@ -767,7 +753,7 @@ Panel {
                   width: parent.width
                   height: Math.max(1, Math.round(usageChart.levelHeight * hourColumn.modelData.level / 100))
                   y: usageChart.levelHeight - height
-                  radius: 1
+                  radius: 0
                   color: root.bar.foreground
                   opacity: hourColumn.modelData.measured ? 0.9 : 0.3
                 }
@@ -884,70 +870,6 @@ Panel {
                   }
                 }
                 onToggled: root.toggleChargeLimit()
-              }
-            }
-
-            // Collapsing container matching the Wi-Fi band pills so toggling the
-            // charge limit smoothly slides the section below instead of snapping.
-            Item {
-              id: topUpClip
-              width: parent.width
-              // Clip only while collapsing/expanding so topUpSwitch's outer cursor
-              // ring isn't trimmed along the right/vertical edges at rest.
-              clip: height < topUpRow.implicitHeight
-              visible: height > 0
-              height: root.showTopUpButton ? topUpRow.implicitHeight : 0
-              opacity: root.showTopUpButton ? 1 : 0
-
-              Behavior on height {
-                NumberAnimation { duration: Style.duration(140); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
-              }
-              Behavior on opacity {
-                NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic }
-              }
-
-              Item {
-                id: topUpRow
-                width: parent.width
-                implicitHeight: topUpLabel.implicitHeight
-
-                InfoLabel {
-                  id: topUpLabel
-                  text: Commons.I18n.t("power.topUpOnce")
-                  font.italic: true
-                  elide: Text.ElideRight
-                  anchors.left: parent.left
-                  anchors.right: topUpSwitch.left
-                  anchors.rightMargin: Style.space(8)
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-
-                ToggleSwitch {
-                  id: topUpSwitch
-                  checked: root.toppingUpOnce
-                  busy: limitProc.running
-                  interactive: false
-                  cursorRing: true
-                  trackHeight: Math.round(limitLabel.font.pixelSize * 1.2)
-                  cursorPad: Style.space(3)
-                  hasCursor: root.cursorActive && root.focusRow === "topup"
-                  foreground: root.bar.foreground
-                  anchors.right: parent.right
-                  anchors.verticalCenter: parent.verticalCenter
-                }
-
-                MouseArea {
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onContainsMouseChanged: {
-                    if (containsMouse) {
-                      root.cursorActive = true
-                      root.focusRow = "topup"
-                    }
-                  }
-                  onClicked: root.toggleTopUpOnce()
-                }
               }
             }
           }

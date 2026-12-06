@@ -22,6 +22,65 @@ Item {
   property bool veilActive: !sessionConsumed && currentSessionId !== ""
   property real veilOpacity: veilActive ? 1 : 0
   property bool veilFading: false
+  property string transitionImage: ""
+  property string transitionOldImage: ""
+  property real transitionProgress: 0
+  property bool transitionActive: false
+  property bool transitionAnimStarted: false
+
+  function startTransition(path, oldPath) {
+    if (!path || root.veilActive || Style.reduceMotion) return
+    transitionAnim.stop()
+    transitionSafetyTimer.stop()
+    transitionImage = path
+    transitionOldImage = oldPath || ""
+    transitionProgress = 0
+    transitionAnimStarted = false
+    transitionActive = true
+    transitionSafetyTimer.restart()
+  }
+
+  function beginTransitionAnim() {
+    if (!root.transitionActive || root.transitionAnimStarted) return
+    root.transitionAnimStarted = true
+    transitionDelayTimer.restart()
+  }
+
+  function finishTransition() {
+    transitionDelayTimer.stop()
+    transitionAnim.stop()
+    transitionSafetyTimer.stop()
+    transitionActive = false
+    transitionAnimStarted = false
+    transitionImage = ""
+    transitionOldImage = ""
+    transitionProgress = 0
+  }
+
+  Timer {
+    id: transitionDelayTimer
+    interval: 60
+    repeat: false
+    onTriggered: if (root.transitionActive) transitionAnim.restart()
+  }
+
+  NumberAnimation {
+    id: transitionAnim
+    target: root
+    property: "transitionProgress"
+    from: 0
+    to: 1
+    duration: Style.duration(600)
+    easing.type: Easing.InOutCubic
+    onStopped: if (root.transitionActive && root.transitionProgress >= 0.999) root.finishTransition()
+  }
+
+  Timer {
+    id: transitionSafetyTimer
+    interval: 1500
+    repeat: false
+    onTriggered: root.finishTransition()
+  }
 
   function beginVeilFade() {
     if (!veilActive || veilFading) return
@@ -116,6 +175,57 @@ Item {
             anchors.fill: parent
             color: "#000000"
             opacity: root.veilOpacity
+          }
+        }
+      }
+    }
+  }
+
+  // Lightweight expanding-box wallpaper transition: unloads when idle (0 RAM).
+  Loader {
+    active: root.transitionActive && root.transitionImage !== ""
+    sourceComponent: Component {
+      Variants {
+        model: Quickshell.screens
+
+        PanelWindow {
+          id: bgPanel
+          required property var modelData
+          screen: modelData
+          color: "transparent"
+          mask: Region {}
+          anchors { top: true; bottom: true; left: true; right: true }
+          exclusionMode: ExclusionMode.Ignore
+          WlrLayershell.layer: WlrLayer.Bottom
+          WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+          WlrLayershell.namespace: "desktop-bg-transition"
+
+          Image {
+            anchors.fill: parent
+            visible: root.transitionOldImage !== ""
+            fillMode: Image.PreserveAspectCrop
+            source: root.transitionOldImage !== "" ? "file://" + root.transitionOldImage : ""
+            asynchronous: false
+            cache: false
+          }
+
+          Item {
+            anchors.centerIn: parent
+            width: Math.round(parent.width * root.transitionProgress)
+            height: Math.round(parent.height * root.transitionProgress)
+            clip: true
+
+            Image {
+              anchors.centerIn: parent
+              width: bgPanel.width
+              height: bgPanel.height
+              fillMode: Image.PreserveAspectCrop
+              source: "file://" + root.transitionImage
+              asynchronous: true
+              cache: false
+              onStatusChanged: if (status === Image.Ready) root.beginTransitionAnim()
+              Component.onCompleted: if (status === Image.Ready) root.beginTransitionAnim()
+            }
           }
         }
       }

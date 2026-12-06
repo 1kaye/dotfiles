@@ -1,0 +1,62 @@
+#!/bin/bash
+
+# Interactive fzf wrapper around snapshots for floating TUI menus.
+# Usage: desktop-snapshots [list|create|cleanup]
+
+set -euo pipefail
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+if ! command -v snapshots >/dev/null 2>&1; then
+  echo "Error: 'snapshots' is not in PATH." >&2
+  pause
+  exit 1
+fi
+
+action="${1:-}"
+if [[ -z $action ]]; then
+  if ! command -v fzf >/dev/null 2>&1; then
+    echo "Error: 'fzf' is required for interactive selection." >&2
+    pause
+    exit 1
+  fi
+
+  choice=$(
+    fzf --delimiter=$'\t' --with-nth=1,2 --height=100% --border --prompt='Snapshots > ' <<'EOF' || true
+list	List root Btrfs snapshots
+create	Create a new manual snapshot
+cleanup	Run Snapper number cleanup
+EOF
+  )
+  [[ -n $choice ]] || exit 0
+  action="${choice%%$'\t'*}"
+fi
+
+status=0
+case "$action" in
+  list)
+    snapshots list || status=$?
+    ;;
+  create)
+    read -r -p "Snapshot description (optional): " desc || desc=""
+    if [[ -n $desc ]]; then
+      snapshots create "$desc" || status=$?
+    else
+      snapshots create || status=$?
+    fi
+    ;;
+  cleanup)
+    snapshots cleanup || status=$?
+    ;;
+  *)
+    echo "Usage: desktop-snapshots [list|create|cleanup]" >&2
+    status=2
+    ;;
+esac
+
+pause
+exit "$status"

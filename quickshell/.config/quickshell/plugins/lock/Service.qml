@@ -59,6 +59,14 @@ Item {
   property string pendingPassword: ""
   property string failureMessage: ""
   property int failedAttempts: 0
+  property int sharedLogoAnimIndex: Math.floor(Math.random() * 9)
+
+  Timer {
+    interval: 4800
+    repeat: true
+    running: root.lockRequested || root.previewVisible
+    onTriggered: root.sharedLogoAnimIndex = (root.sharedLogoAnimIndex + 1 + Math.floor(Math.random() * 8)) % 9
+  }
   property string backgroundPath: ""
   property string videoPosterPath: ""
   property int backgroundVersion: 0
@@ -556,6 +564,7 @@ Item {
         inputEnabled: root.lockRequested
         loadBackground: root.locked
         passwordText: root.enteredPassword
+        logoAnimIndex: root.sharedLogoAnimIndex
         onPasswordTextEdited: function(password) { root.enteredPassword = password }
         onSubmitPassword: function(password) { root.submitPassword(password) }
         onClearFailureRequested: root.failureMessage = ""
@@ -568,11 +577,16 @@ Item {
   Loader {
     active: root.previewVisible
     sourceComponent: Component {
-      PanelWindow {
-        id: previewWindow
-        // Right-to-left languages read this window mirrored.
-        Binding { target: previewWindow.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
-        Binding { target: previewWindow.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
+      Variants {
+        model: Quickshell.screens
+
+        PanelWindow {
+          id: previewWindow
+          required property var modelData
+          screen: modelData
+          // Right-to-left languages read this window mirrored.
+          Binding { target: previewWindow.contentItem; property: "LayoutMirroring.enabled"; value: Commons.I18n.rightToLeft }
+          Binding { target: previewWindow.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
 
         visible: root.previewVisible
         anchors { top: true; bottom: true; left: true; right: true }
@@ -598,12 +612,14 @@ Item {
           inputEnabled: false
           loadBackground: root.previewVisible
           passwordText: ""
+          logoAnimIndex: root.sharedLogoAnimIndex
         }
 
-        MouseArea {
-          anchors.fill: parent
-          acceptedButtons: Qt.LeftButton | Qt.RightButton
-          onClicked: root.previewVisible = false
+          MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: root.previewVisible = false
+          }
         }
       }
     }
@@ -849,7 +865,7 @@ Item {
 
   Timer {
     id: idleBlankTimer
-    readonly property int idleMs: 5000
+    readonly property int idleMs: 30000
     // A resume reaches this as soon as the kernel thaws, seconds before the
     // panel lights (on NVIDIA it waits out a VT switch and a modeset), so the
     // idle run-up blanked the lock just as it appeared.

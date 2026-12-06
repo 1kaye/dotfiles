@@ -1,0 +1,66 @@
+#!/bin/bash
+
+# Interactively remove installed web app .desktop entries via fzf.
+# Usage: desktop-webapp-remove
+
+set -euo pipefail
+
+apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+
+pause() {
+  echo
+  read -n1 -r -p "Press any key to close..." || true
+  echo
+}
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "Error: 'fzf' is required but not installed." >&2
+  pause
+  exit 1
+fi
+
+entries=()
+if [[ -d $apps_dir ]]; then
+  shopt -s nullglob
+  for file in "$apps_dir"/*.desktop; do
+    base=$(basename -- "$file")
+    if [[ $base == webapp-*.desktop ]] || grep -Eq '^X-Desktop-Kind=webapp[[:space:]]*$' "$file" 2>/dev/null; then
+      name=$(awk -F= '/^Name=/{sub(/^Name=/,""); print; exit}' "$file" 2>/dev/null || true)
+      entries+=("${name:-$base}"$'\t'"$base")
+    fi
+  done
+  shopt -u nullglob
+fi
+
+if (( ${#entries[@]} == 0 )); then
+  echo "No installed web apps found."
+  pause
+  exit 0
+fi
+
+mapfile -t selected < <(
+  printf '%s\n' "${entries[@]}" | sort | \
+    APPS_DIR="$apps_dir" fzf \
+      --multi \
+      --delimiter=$'\t' \
+      --with-nth=1,2 \
+      --preview 'cat -- "$APPS_DIR/{2}"' \
+      --preview-window='down:60%:wrap' \
+      --height=100% \
+      --border \
+      --prompt='Remove web app > ' || true
+)
+
+(( ${#selected[@]} > 0 )) || exit 0
+
+for line in "${selected[@]}"; do
+  base="${line#*$'\t'}"
+  rm -f -- "$apps_dir/$base"
+  echo "Removed $apps_dir/$base"
+done
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
+fi
+
+pause

@@ -160,7 +160,7 @@ Item {
     if (!id) return
     // The login shell gives the removal commands the session PATH.
     removal.createObject(root, {
-      command: ["bash", "-lc", 'exec "$@"', "bash", root.shellRootPath + "/bin/desktop-remove-launcher-entry", id, String(name || id)],
+      command: ["bash", "-lc", 'exec "$@"', "bash", "desktop-remove-launcher-entry", id, String(name || id)],
       running: true
     })
   }

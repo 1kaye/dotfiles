@@ -1,0 +1,47 @@
+#!/bin/bash
+
+# Remove a user-local .desktop entry or hide a system app from Quickshell's launcher.
+# Contract matches quickshell/services/AppLibrary.qml (L158-177, L393-400).
+# Usage: desktop-remove-launcher-entry <id> [name]
+
+set -euo pipefail
+
+if (( $# < 1 )); then
+  echo "Usage: desktop-remove-launcher-entry <id> [name]" >&2
+  exit 2
+fi
+
+id="${1%.desktop}"
+if [[ -z $id || $id == */* || $id == *..* ]]; then
+  echo "Error: invalid desktop entry id '$1'." >&2
+  exit 1
+fi
+
+user_apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+user_desktop="$user_apps_dir/${id}.desktop"
+hides_file="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/config/launcher.hides"
+
+has_system_entry() {
+  local data_dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  local dir
+  IFS=":" read -ra dirs <<< "$data_dirs"
+  dirs+=("$HOME/.nix-profile/share")
+  for dir in "${dirs[@]}"; do
+    [[ -n $dir && -f "$dir/applications/${id}.desktop" ]] && return 0
+  done
+  return 1
+}
+
+if [[ -f $user_desktop ]] && ! has_system_entry; then
+  rm -f -- "$user_desktop"
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$user_apps_dir" >/dev/null 2>&1 || true
+  fi
+  exit 0
+fi
+
+mkdir -p "$(dirname "$hides_file")"
+touch "$hides_file"
+if ! grep -Fxq -- "$id" "$hides_file" 2>/dev/null; then
+  printf '%s\n' "$id" >>"$hides_file"
+fi

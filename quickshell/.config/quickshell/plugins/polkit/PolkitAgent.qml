@@ -229,7 +229,7 @@ Item {
   function lookUpRequester() {
     if (requesterProc.running) return
     requesterProc.forSerial = requestSerial
-    requesterProc.command = ["python3", Quickshell.shellDir + "/plugins/polkit/requester.py", PolkitModel.promptProgram(currentMessage)]
+    requesterProc.command = ["desktop-polkit-requester", PolkitModel.promptProgram(currentMessage), Quickshell.shellDir + "/plugins/agents/assets"]
     requesterProc.running = true
   }
 

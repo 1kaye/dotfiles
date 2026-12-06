@@ -24,7 +24,7 @@ Item {
   // Optional forced preset ("expand" | "construct" | "wireframe"); empty = random.
   property string forcedPreset: ""
 
-  readonly property var presets: ["expand", "construct", "wireframe"]
+  readonly property var presets: ["expand", "construct"]
   property string activePreset: "expand"
   property int activeDurationMs: 1595
   property real elapsedMs: 0

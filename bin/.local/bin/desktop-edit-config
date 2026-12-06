@@ -1,0 +1,60 @@
+#!/bin/bash
+
+# Open a desktop configuration file in $EDITOR (defaults to nvim).
+# Usage: desktop-edit-config [hyprland|bindings|apps|menu|shell]
+
+set -euo pipefail
+
+cfg_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+usage() {
+  echo "Usage: desktop-edit-config [hyprland|bindings|apps|menu|shell]" >&2
+}
+
+target="${1:-}"
+if [[ $target == "-h" || $target == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ -z $target ]]; then
+  if command -v fzf >/dev/null 2>&1; then
+    choice=$(
+      fzf --delimiter=$'\t' --with-nth=1,2 --height=100% --border --prompt='Edit config > ' <<'EOF' || true
+hyprland	Hyprland main config (~/.config/hypr/hyprland.lua)
+bindings	Hyprland keybindings (~/.config/hypr/bindings.lua)
+apps	Hyprland app rules (~/.config/hypr/apps/init.lua)
+menu	Quickshell menu (~/.config/quickshell/config/menu.jsonc)
+shell	Quickshell user shell overrides (~/.config/quickshell/user-shell.json)
+EOF
+    )
+    [[ -n $choice ]] || exit 0
+    target="${choice%%$'\t'*}"
+  else
+    usage
+    exit 2
+  fi
+fi
+
+case "$target" in
+  hyprland) file="$cfg_home/hypr/hyprland.lua" ;;
+  bindings) file="$cfg_home/hypr/bindings.lua" ;;
+  apps)     file="$cfg_home/hypr/apps/init.lua" ;;
+  menu)     file="$cfg_home/quickshell/config/menu.jsonc" ;;
+  shell)    file="$cfg_home/quickshell/user-shell.json" ;;
+  *)
+    echo "Error: unknown config target '$target'." >&2
+    usage
+    exit 2
+    ;;
+esac
+
+mkdir -p "$(dirname "$file")"
+
+read -r -a editor_cmd <<< "${EDITOR:-nvim}"
+if ! command -v "${editor_cmd[0]}" >/dev/null 2>&1; then
+  echo "Error: editor '${editor_cmd[0]}' not found." >&2
+  exit 1
+fi
+
+exec "${editor_cmd[@]}" "$file"

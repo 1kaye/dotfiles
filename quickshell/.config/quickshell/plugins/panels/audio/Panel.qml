@@ -718,6 +718,9 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: root.outputIcon()
+    tooltipText: !root.hasOutput ? Commons.I18n.t("audio.title")
+      : (root.outputMuted ? Commons.I18n.t("audio.title") + " (Muted)"
+      : Commons.I18n.t("audio.title") + ": " + Commons.I18n.formatNumber(Math.round(root.outputVolume * 100)) + "%")
     onPressed: function(b) {
       if (b === Qt.RightButton) root.toggleAllMuted()
       else root.toggle()
