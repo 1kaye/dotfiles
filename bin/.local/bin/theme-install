@@ -1,0 +1,71 @@
+#!/bin/bash
+
+# Install a compatible colors.toml + backgrounds/ theme from a git URL or local directory.
+# Usage: theme-install <git-url-or-local-path> [theme-name]
+
+set -euo pipefail
+
+if (( $# < 1 )); then
+  echo "Usage: theme-install <git-url-or-local-path> [theme-name]" >&2
+  exit 2
+fi
+
+SOURCE="$1"
+THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/desktop/themes"
+mkdir -p "$THEMES_DIR"
+
+raw_name="${2:-$(basename -- "${SOURCE%/}" .git)}"
+slug=$(printf '%s' "$raw_name" | tr '[:upper:]' '[:lower:]' | sed -E 's/^theme-//; s/-theme$//; s/[^a-z0-9-]+/-/g; s/-+/-/g; s/^-|-$//g')
+
+if [[ -z $slug ]]; then
+  echo "Could not derive a valid theme name from: $SOURCE" >&2
+  exit 1
+fi
+
+dest="$THEMES_DIR/$slug"
+tmp_dir=$(mktemp -d)
+trap 'rm -rf "$tmp_dir"' EXIT
+
+is_remote=false
+if [[ -d $SOURCE ]]; then
+  cp -a "$SOURCE/." "$tmp_dir/"
+elif [[ $SOURCE =~ ^(https?://|git@|ssh://) ]]; then
+  is_remote=true
+  git clone --depth 1 -- "$SOURCE" "$tmp_dir"
+else
+  echo "Source must be an existing directory or a git URL (https://, ssh://, git@)." >&2
+  exit 1
+fi
+
+if [[ ! -f "$tmp_dir/colors.toml" ]]; then
+  echo "Invalid theme: missing colors.toml in $SOURCE" >&2
+  exit 1
+fi
+
+# Stage only safe theme assets (blocks untrusted executable/script files from remote repos).
+rm -rf "$dest"
+mkdir -p "$dest"
+
+for item in colors.toml light.mode preview.png shell.toml foot.ini btop.theme; do
+  [[ -f "$tmp_dir/$item" ]] && cp "$tmp_dir/$item" "$dest/$item"
+done
+shopt -s nullglob
+for section_file in "$tmp_dir"/shell.*.toml; do
+  cp "$section_file" "$dest/$(basename -- "$section_file")"
+done
+shopt -u nullglob
+
+# Only allow hyprland.lua from trusted local folders (not untrusted remote git repos).
+if [[ $is_remote == "false" && -f "$tmp_dir/hyprland.lua" ]]; then
+  cp "$tmp_dir/hyprland.lua" "$dest/hyprland.lua"
+fi
+
+if [[ -d "$tmp_dir/backgrounds" ]]; then
+  mkdir -p "$dest/backgrounds"
+  find "$tmp_dir/backgrounds" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.bmp' \) \
+    -exec cp {} "$dest/backgrounds/" \;
+fi
+
+echo "Installed theme '$slug' to $dest"
+theme-set "$slug"

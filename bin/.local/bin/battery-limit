@@ -1,0 +1,237 @@
+#!/bin/bash
+
+# Manage hardware battery charge limit (80% cap, 100% once, or full 100%).
+# Usage: battery-limit [status [--shell]|on|off|once|toggle]
+
+set -euo pipefail
+
+state_dir="${DESKTOP_BATTERY_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/desktop/battery}"
+once_file="$state_dir/top-up-once"
+power_supply_path="${DESKTOP_POWER_SUPPLY_PATH:-/sys/class/power_supply}"
+default_limit=80
+
+usage() {
+  echo "Usage: battery-limit [status [--shell]|on|off|once|toggle]" >&2
+  exit 2
+}
+
+action="${1:-status}"
+shell_output=false
+if [[ $action == "status" && ${2:-} == "--shell" ]]; then
+  shell_output=true
+elif (( $# > 1 )); then
+  usage
+fi
+
+upower_prop() {
+  local path=$1 prop=$2 raw
+  raw=$(busctl get-property org.freedesktop.UPower "$path" org.freedesktop.UPower.Device "$prop" 2>/dev/null) || return 1
+  raw=${raw#* }
+  raw=${raw#\"}
+  raw=${raw%\"}
+  printf '%s\n' "$raw"
+}
+
+# Enumerate UPower battery devices that support hardware charge thresholds.
+supported_batteries=()
+if command -v busctl >/dev/null 2>&1; then
+  mapfile -t battery_paths < <(
+    busctl --no-pager tree --list org.freedesktop.UPower 2>/dev/null | grep '/org/freedesktop/UPower/devices/battery_' || true
+  )
+  for path in "${battery_paths[@]}"; do
+    [[ -n $path ]] || continue
+    [[ $(upower_prop "$path" PowerSupply || true) == "true" ]] || continue
+    [[ $(upower_prop "$path" ChargeThresholdSupported || true) == "true" ]] || continue
+    supported_batteries+=("$path")
+  done
+fi
+
+# Enumerate sysfs charge_control_end_threshold files as fallback.
+sysfs_thresholds=()
+shopt -s nullglob
+for tf in "$power_supply_path"/BAT*/charge_control_end_threshold "$power_supply_path"/*/charge_control_end_threshold; do
+  [[ -r $tf ]] || continue
+  # Deduplicate in case BAT* matched both globs
+  already=0
+  for existing in "${sysfs_thresholds[@]}"; do
+    [[ $existing == "$tf" ]] && already=1 && break
+  done
+  (( already )) || sysfs_thresholds+=("$tf")
+done
+shopt -u nullglob
+
+effective_state() {
+  local enabled_count=0 total=0 path enabled native sysfs_end tf
+
+  if (( ${#supported_batteries[@]} > 0 )); then
+    total=${#supported_batteries[@]}
+    for path in "${supported_batteries[@]}"; do
+      enabled=$(upower_prop "$path" ChargeThresholdEnabled || echo "false")
+      if [[ $enabled == "true" ]]; then
+        (( ++enabled_count ))
+      else
+        native=$(upower_prop "$path" NativePath || true)
+        if [[ -n $native && -r $power_supply_path/$native/charge_control_end_threshold ]]; then
+          sysfs_end=$(<"$power_supply_path/$native/charge_control_end_threshold")
+          if [[ $sysfs_end =~ ^[0-9]+$ ]] && (( sysfs_end > 0 && sysfs_end < 100 )); then
+            (( ++enabled_count ))
+          fi
+        fi
+      fi
+    done
+  elif (( ${#sysfs_thresholds[@]} > 0 )); then
+    total=${#sysfs_thresholds[@]}
+    for tf in "${sysfs_thresholds[@]}"; do
+      sysfs_end=$(<"$tf" 2>/dev/null || true)
+      if [[ $sysfs_end =~ ^[0-9]+$ ]] && (( sysfs_end > 0 && sysfs_end < 100 )); then
+        (( ++enabled_count ))
+      fi
+    done
+  else
+    printf 'unsupported\n'
+    return 0
+  fi
+
+  if (( enabled_count == total )); then
+    printf 'on\n'
+  elif (( enabled_count > 0 )); then
+    printf 'mixed\n'
+  elif [[ -f $once_file ]]; then
+    printf 'once\n'
+  else
+    printf 'off\n'
+  fi
+}
+
+write_sysfs_threshold() {
+  local target_val=$1 tf
+  if (( ${#sysfs_thresholds[@]} == 0 )); then
+    return 1
+  fi
+
+  local need_priv=false
+  for tf in "${sysfs_thresholds[@]}"; do
+    [[ -w $tf ]] || need_priv=true
+  done
+
+  if [[ $need_priv == "false" ]]; then
+    for tf in "${sysfs_thresholds[@]}"; do
+      printf '%s\n' "$target_val" >"$tf"
+    done
+  elif command -v pkexec >/dev/null 2>&1; then
+    pkexec tee "${sysfs_thresholds[@]}" >/dev/null <<<"$target_val"
+  else
+    echo "Permission denied writing to ${sysfs_thresholds[*]} and pkexec is unavailable." >&2
+    return 1
+  fi
+}
+
+apply_threshold() {
+  local want=$1 target_val path actual upower_ok=true
+  if [[ $want == "true" ]]; then
+    target_val=$default_limit
+  else
+    target_val=100
+  fi
+
+  if (( ${#supported_batteries[@]} == 0 && ${#sysfs_thresholds[@]} == 0 )); then
+    echo "Battery charge limit is not supported on this machine." >&2
+    exit 1
+  fi
+
+  if (( ${#supported_batteries[@]} > 0 )); then
+    for path in "${supported_batteries[@]}"; do
+      if busctl call org.freedesktop.UPower "$path" org.freedesktop.UPower.Device EnableChargeThreshold b "$want" >/dev/null 2>&1; then
+        actual=$(upower_prop "$path" ChargeThresholdEnabled || echo "")
+        if [[ $actual != "$want" ]]; then
+          upower_ok=false
+          break
+        fi
+      else
+        upower_ok=false
+        break
+      fi
+    done
+
+    if [[ $upower_ok == "true" ]]; then
+      return 0
+    fi
+  fi
+
+  # Fallback to direct sysfs write (using pkexec only if write requires privilege)
+  if ! write_sysfs_threshold "$target_val"; then
+    echo "Failed to apply battery charge threshold ($want)." >&2
+    exit 1
+  fi
+}
+
+notify_shell() {
+  if command -v qs >/dev/null 2>&1; then
+    qs ipc call panel refresh power >/dev/null 2>&1 || true
+  fi
+}
+
+case "$action" in
+  status)
+    cur=$(effective_state)
+    if [[ $shell_output == "true" ]]; then
+      printf 'state\t%s\n' "$cur"
+      if (( ${#supported_batteries[@]} > 0 )); then
+        first=${supported_batteries[0]}
+        settings_mask=$(upower_prop "$first" ChargeThresholdSettingsSupported || echo "0")
+        end_val=$(upower_prop "$first" ChargeEndThreshold || true)
+        start_val=$(upower_prop "$first" ChargeStartThreshold || true)
+        printf 'supported\t1\n'
+        if (( settings_mask == 4 )); then
+          printf 'mode\tfirmware\n'
+        else
+          printf 'mode\tthreshold\n'
+        fi
+        [[ -n $end_val ]] && printf 'end\t%s\n' "$end_val"
+        [[ -n $start_val ]] && printf 'start\t%s\n' "$start_val"
+      elif (( ${#sysfs_thresholds[@]} > 0 )); then
+        end_val=$(cat "${sysfs_thresholds[0]}" 2>/dev/null || true)
+        if [[ ! $end_val =~ ^[0-9]+$ ]] || (( end_val >= 100 || end_val <= 0 )); then
+          end_val=$default_limit
+        fi
+        printf 'supported\t1\n'
+        printf 'mode\tthreshold\n'
+        printf 'end\t%s\n' "$end_val"
+      else
+        printf 'supported\t0\n'
+      fi
+    else
+      printf '%s\n' "$cur"
+    fi
+    ;;
+  on)
+    apply_threshold true
+    rm -f "$once_file"
+    notify_shell
+    ;;
+  off)
+    apply_threshold false
+    rm -f "$once_file"
+    notify_shell
+    ;;
+  once)
+    apply_threshold false
+    mkdir -p "$state_dir"
+    printf '%s\n' "$(date +%s)" >"$once_file"
+    notify_shell
+    ;;
+  toggle)
+    cur=$(effective_state)
+    if [[ $cur == "on" || $cur == "once" ]]; then
+      apply_threshold false
+      rm -f "$once_file"
+    else
+      apply_threshold true
+      rm -f "$once_file"
+    fi
+    notify_shell
+    ;;
+  *)
+    usage
+    ;;
+esac

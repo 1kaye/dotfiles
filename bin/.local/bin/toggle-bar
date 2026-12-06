@@ -1,0 +1,22 @@
+#!/bin/bash
+
+# Toggle Quickshell bar visibility via IPC, or start Quickshell if not running.
+
+set -euo pipefail
+
+if ! command -v qs >/dev/null 2>&1; then
+  echo "qs (quickshell) is not installed." >&2
+  exit 1
+fi
+
+if qs ipc call bar toggle >/dev/null 2>&1; then
+  exit 0
+fi
+
+# Quickshell is not running yet; launch it detached with low-RAM software rendering and jemalloc arena/THP cap.
+QS_MALLOC_CONF="narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never"
+if command -v uwsm-app >/dev/null 2>&1; then
+  setsid -f uwsm-app -a qs -- env QT_QUICK_BACKEND=software MALLOC_CONF="$QS_MALLOC_CONF" qs </dev/null >/dev/null 2>&1
+else
+  setsid -f env QT_QUICK_BACKEND=software MALLOC_CONF="$QS_MALLOC_CONF" qs </dev/null >/dev/null 2>&1
+fi

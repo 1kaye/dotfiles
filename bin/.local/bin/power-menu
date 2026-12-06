@@ -1,0 +1,114 @@
+#!/bin/bash
+
+# Lightweight interactive power/system menu using wofi --dmenu.
+# Provides Lock, Suspend, Logout, Reboot, Shutdown, Power Profile, and Battery Charge Limit.
+
+set -euo pipefail
+
+wofi_menu() {
+  local prompt="$1"
+  local height="${2:-340}"
+  wofi --dmenu --prompt "$prompt" --width 360 --height "$height" --insensitive
+}
+
+power_profile_menu() {
+  local current choice selected
+  current=$(power-profile current 2>/dev/null || echo "")
+
+  choice=$(
+    power-profile list 2>/dev/null | while IFS= read -r p; do
+      [[ -n $p ]] || continue
+      if [[ $p == "$current" ]]; then
+        printf '● %s (active)\n' "$p"
+      else
+        printf '○ %s\n' "$p"
+      fi
+    done | wofi_menu "Power Profile" 220
+  ) || exit 0
+
+  [[ -n $choice ]] || exit 0
+  selected=${choice#[●○] }
+  selected=${selected% (active)}
+  power-profile set "$selected"
+  notify-send -u low "Power Profile" "Switched to $selected" 2>/dev/null || true
+}
+
+battery_limit_menu() {
+  local state choice
+  state=$(battery-limit status 2>/dev/null || echo "unsupported")
+
+  if [[ $state == "unsupported" ]]; then
+    notify-send -u low "Battery Charge Limit" "Not supported on this machine" 2>/dev/null || true
+    exit 0
+  fi
+
+  local m_on="○" m_once="○" m_off="○"
+  case "$state" in
+    on) m_on="●" ;;
+    once) m_once="●" ;;
+    off) m_off="●" ;;
+  esac
+
+  choice=$(printf '%s\n' \
+    "$m_on 80% Limit (On)" \
+    "$m_once Charge to 100% Once" \
+    "$m_off Full Charge 100% (Off)" | wofi_menu "Battery Charge Limit" 220) || exit 0
+
+  case "$choice" in
+    *"80% Limit"*)
+      battery-limit on
+      notify-send -u low "Battery Charge Limit" "Enabled (80% cap)" 2>/dev/null || true
+      ;;
+    *"Once"*)
+      battery-limit once
+      notify-send -u low "Battery Charge Limit" "Charging to 100% once" 2>/dev/null || true
+      ;;
+    *"Full Charge"*)
+      battery-limit off
+      notify-send -u low "Battery Charge Limit" "Disabled (100% full charge)" 2>/dev/null || true
+      ;;
+  esac
+}
+
+profile_now=$(power-profile current 2>/dev/null || echo "")
+limit_now=$(battery-limit status 2>/dev/null || echo "")
+
+entries=(
+  "󰌾  Lock"
+  "󰤄  Suspend"
+  "󰍃  Logout"
+  "󰜉  Reboot"
+  "󰐥  Shutdown"
+)
+[[ -n $profile_now ]] && entries+=("󰓅  Power Profile ($profile_now)")
+[[ -n $limit_now && $limit_now != "unsupported" ]] && entries+=("󰂄  Battery Limit ($limit_now)")
+
+choice=$(printf '%s\n' "${entries[@]}" | wofi_menu "Power Menu" 360) || exit 0
+
+case "$choice" in
+  *"Lock"*)
+    if command -v hyprlock >/dev/null 2>&1; then
+      exec hyprlock
+    else
+      exec loginctl lock-session
+    fi
+    ;;
+  *"Suspend"*)
+    exec systemctl suspend
+    ;;
+  *"Logout"*)
+    exec "$HOME/.local/bin/system-power" logout
+    ;;
+  *"Reboot"*)
+    exec "$HOME/.local/bin/system-power" reboot
+    ;;
+  *"Shutdown"*)
+    exec "$HOME/.local/bin/system-power" shutdown
+    ;;
+  *"Power Profile"*)
+    power_profile_menu
+    ;;
+  *"Battery Limit"*)
+    battery_limit_menu
+    ;;
+esac

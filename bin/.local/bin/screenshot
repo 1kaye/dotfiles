@@ -1,0 +1,33 @@
+#!/bin/bash
+
+# Native Wayland screenshot & inline annotation tool (desktop-snap), with
+# fallback to grim + slurp + satty if desktop-snap is unavailable.
+#
+# Usage:
+#   screenshot [region|window|output|copy|save|<file>|--help]
+
+set -euo pipefail
+
+SCREENSHOT_DIR="${DESKTOP_SCREENSHOT_DIR:-$HOME/Pictures/Screenshots}"
+mkdir -p "$SCREENSHOT_DIR"
+export DESKTOP_SNAP_SCREENSHOT_DIR="$SCREENSHOT_DIR"
+
+if command -v desktop-snap >/dev/null 2>&1; then
+  args=(--notify)
+  for arg in "$@"; do
+    case "$arg" in
+      copy) args+=(--copy) ;;
+      save) args+=(--save) ;;
+      *) args+=("$arg") ;;
+    esac
+  done
+  exec desktop-snap "${args[@]}"
+fi
+
+# Fallback if desktop-snap is not installed.
+timestamp=$(date '+%Y-%m-%d_%H-%M-%S')
+out="$SCREENSHOT_DIR/screenshot-${timestamp}.png"
+geom=$(slurp) || exit 0
+grim -g "$geom" "$out"
+wl-copy <"$out"
+notify-send -a "Screenshot" -i "$out" "Screenshot saved" "$out" >/dev/null 2>&1 || true

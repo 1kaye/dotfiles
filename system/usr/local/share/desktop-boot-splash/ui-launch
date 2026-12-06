@@ -1,0 +1,7 @@
+#!/usr/bin/ash
+# Sway's sole client. Exits sway when Quickshell ends (Escape, crash, or stop).
+
+quickshell --path /usr/lib/desktop-splash/ui/splash.qml >>/run/desktop-splash/ui.log 2>&1
+
+sway=${SWAYSOCK%.sock}
+kill -9 "${sway##*.}" 2>/dev/null

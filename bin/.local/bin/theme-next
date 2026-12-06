@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# Switch to the next available theme alphabetically.
+
+set -euo pipefail
+
+mapfile -t themes < <(theme-list --folders)
+(( ${#themes[@]} > 0 )) || exit 0
+
+current=$(theme-current --slug)
+next_idx=0
+for i in "${!themes[@]}"; do
+  if [[ ${themes[i]} == "$current" ]]; then
+    next_idx=$(( (i + 1) % ${#themes[@]} ))
+    break
+  fi
+done
+
+exec theme-set "${themes[next_idx]}"

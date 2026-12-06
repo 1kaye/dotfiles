@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 140" width="520" height="140" role="img" aria-label="KAYE Geometric Wordmark">
+  <!-- Letter K (x: 45..121, y: 30..110) -->
+  <path fill="#eaeaea" d="M45 30 H61 V110 H45 Z"/>
+  <path fill="#eaeaea" d="M101 30 L121 30 L90 70 L121 110 L101 110 L71 70 Z"/>
+  <!-- Letter A (x: 159..243, y: 30..110) -->
+  <path fill="#eaeaea" d="M193 30 L209 30 L243 110 L225 110 L201 52 L177 110 L159 110 Z"/>
+  <path fill="#eaeaea" d="M191 86 H211 V100 H191 Z"/>
+  <!-- Letter Y (x: 279..359, y: 30..110) -->
+  <path fill="#eaeaea" d="M279 30 L300 30 L319 54 L338 30 L359 30 L319 75 Z"/>
+  <path fill="#eaeaea" d="M311 83 H327 V110 H311 Z"/>
+  <!-- Letter E (x: 399..475, y: 30..110) -->
+  <path fill="#eaeaea" d="M399 30 H415 V110 H399 Z"/>
+  <path fill="#eaeaea" d="M425 30 H475 V46 H425 Z"/>
+  <path fill="#eaeaea" d="M425 62 H467 V78 H425 Z"/>
+  <path fill="#eaeaea" d="M425 94 H475 V110 H425 Z"/>
+</svg>

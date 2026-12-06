@@ -1,0 +1,126 @@
+#!/bin/bash
+
+# Switch active desktop theme (drop-in compatible with colors.toml + backgrounds/ themes).
+# Usage: theme-set <theme-name>
+
+set -euo pipefail
+
+if (( $# < 1 )); then
+  echo "Usage: theme-set <theme-name>" >&2
+  exit 2
+fi
+
+THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/desktop/themes"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/desktop"
+CURRENT_DIR="$STATE_DIR/current"
+NEXT_THEME_DIR="$CURRENT_DIR/next-theme"
+ACTIVE_THEME_DIR="$CURRENT_DIR/theme"
+
+# Normalize requested theme name to folder slug (lowercase, spaces -> hyphens).
+raw_name="$*"
+slug=$(printf '%s' "$raw_name" | tr '[:upper:]' '[:lower:]' | tr ' _' '--' | sed -E 's/[^a-z0-9-]+//g; s/-+/-/g; s/^-|-$//g')
+
+theme_src=""
+if [[ -d "$THEMES_DIR/$raw_name" ]]; then
+  theme_src="$THEMES_DIR/$raw_name"
+  slug="$raw_name"
+elif [[ -d "$THEMES_DIR/$slug" ]]; then
+  theme_src="$THEMES_DIR/$slug"
+else
+  # Case-insensitive folder lookup
+  for candidate in "$THEMES_DIR"/*; do
+    [[ -d $candidate ]] || continue
+    cname=$(basename -- "$candidate")
+    cslug=$(printf '%s' "$cname" | tr '[:upper:]' '[:lower:]' | tr ' _' '--')
+    if [[ $cslug == "$slug" ]]; then
+      theme_src="$candidate"
+      slug="$cname"
+      break
+    fi
+  done
+fi
+
+if [[ -z $theme_src || ! -d $theme_src ]]; then
+  echo "Theme not found: $raw_name (checked $THEMES_DIR)" >&2
+  exit 1
+fi
+
+display_name=$(printf '%s' "$slug" | sed -E 's/-/ /g; s/\b(.)/\u\1/g')
+
+# Serialize concurrent theme switches.
+mkdir -p "$CURRENT_DIR"
+exec {lock_fd}>"${XDG_RUNTIME_DIR:-/tmp}/desktop-theme-set.lock"
+flock "$lock_fd"
+
+# Stage next theme cleanly.
+rm -rf "$NEXT_THEME_DIR"
+mkdir -p "$NEXT_THEME_DIR"
+
+for item in colors.toml light.mode preview.png shell.toml hyprland.lua foot.ini btop.theme satty.toml; do
+  [[ -f "$theme_src/$item" ]] && cp -L "$theme_src/$item" "$NEXT_THEME_DIR/$item"
+done
+shopt -s nullglob
+for section_file in "$theme_src"/shell.*.toml; do
+  cp -L "$section_file" "$NEXT_THEME_DIR/$(basename -- "$section_file")"
+done
+shopt -u nullglob
+
+if [[ -d "$theme_src/backgrounds" ]]; then
+  ln -sfn "$theme_src/backgrounds" "$NEXT_THEME_DIR/backgrounds"
+fi
+
+# Render any missing app configs from templates.
+theme-set-templates "$NEXT_THEME_DIR"
+
+# Atomic swap into current/theme.
+old_tmp="$CURRENT_DIR/.old-theme.$$"
+rm -rf "$old_tmp"
+[[ -e $ACTIVE_THEME_DIR ]] && mv "$ACTIVE_THEME_DIR" "$old_tmp"
+mv "$NEXT_THEME_DIR" "$ACTIVE_THEME_DIR"
+rm -rf "$old_tmp"
+
+printf '%s\n' "$display_name" >"$CURRENT_DIR/theme.name"
+printf '%s\n' "$slug" >"$CURRENT_DIR/theme.slug"
+
+# Release and close the lock FD before spawning long-lived children (swaybg, etc.)
+# so no background daemon can inherit the lock FD and block future theme switches.
+exec {lock_fd}>&-
+
+# Link btop theme if rendered.
+if [[ -f "$ACTIVE_THEME_DIR/btop.theme" ]]; then
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/btop/themes"
+  ln -sfn "$ACTIVE_THEME_DIR/btop.theme" "${XDG_CONFIG_HOME:-$HOME/.config}/btop/themes/current.theme"
+fi
+
+# Live-apply Quickshell theme via IPC.
+if command -v qs >/dev/null 2>&1 && [[ -f "$ACTIVE_THEME_DIR/colors.toml" && -f "$ACTIVE_THEME_DIR/shell.toml" ]]; then
+  colors_b64=$(base64 -w0 "$ACTIVE_THEME_DIR/colors.toml")
+  shell_b64=$(base64 -w0 "$ACTIVE_THEME_DIR/shell.toml")
+  qs ipc call shell applyTheme "$colors_b64" "$shell_b64" >/dev/null 2>&1 || true
+fi
+
+# Switch wallpaper via swaybg (restores per-theme wallpaper or picks first).
+theme-bg-set --for-theme "$slug" >/dev/null 2>&1 || true
+
+# Live-retint open foot terminals via OSC sequences.
+theme-set-foot >/dev/null 2>&1 || true
+
+# Update GTK dark/light color scheme via gsettings.
+if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v gsettings >/dev/null 2>&1 && [[ -f "$ACTIVE_THEME_DIR/colors.toml" ]]; then
+  mode=$(theme-color --file "$ACTIVE_THEME_DIR/colors.toml" mode 2>/dev/null || echo "dark")
+  if [[ $mode == "light" ]]; then
+    gsettings set org.gnome.desktop.interface color-scheme "prefer-light" 2>/dev/null || true
+    gsettings set org.gnome.desktop.interface gtk-theme "Adwaita" 2>/dev/null || true
+  else
+    gsettings set org.gnome.desktop.interface color-scheme "prefer-dark" 2>/dev/null || true
+    gsettings set org.gnome.desktop.interface gtk-theme "Adwaita-dark" 2>/dev/null || true
+  fi
+fi
+
+# Signal running btop instances to reload colors.
+pkill -USR2 -x btop 2>/dev/null || true
+
+# Reload Hyprland so dynamic border & background colors take effect.
+if command -v hyprctl >/dev/null 2>&1 && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+  hyprctl reload >/dev/null 2>&1 || true
+fi

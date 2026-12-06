@@ -1,0 +1,46 @@
+{
+  // Desktop command menu definition
+  "apps": {"icon": "󰀻", "label": "Apps", "aliases": ["app", "applications"], "provider": "apps"},
+  "appearance": {"icon": "󰏘", "label": "Appearance", "aliases": ["style"]},
+  "capture": {"icon": "󰄀", "label": "Capture"},
+  "clipboard": {"icon": "󰅌", "label": "Clipboard", "aliases": ["clip", "history"], "action": "qs ipc call clipboard toggle"},
+  "emojis": {"icon": "󰞅", "label": "Emojis", "aliases": ["emoji"], "action": "qs ipc call emojis toggle"},
+  "toggle": {"icon": "󰔡", "label": "Toggle"},
+  "power-profiles": {"icon": "󰓅", "label": "Power Profile", "aliases": ["power"], "provider": "power-profiles"},
+  "keybindings": {"icon": "", "label": "Keybindings", "aliases": ["keys", "shortcuts", "learn"], "action": "qs ipc call menu open keybindings"},
+  "system": {"icon": "", "label": "System", "aliases": ["power-menu"]},
+
+  // Appearance
+  "appearance.theme": {"icon": "󰸌", "label": "Theme", "aliases": ["theme", "themes"], "action": "qs ipc call picker open themes"},
+  "appearance.background": {"icon": "", "label": "Background", "aliases": ["background", "wallpaper"], "action": "qs ipc call picker open backgrounds"},
+  "appearance.background-next": {"icon": "󰒭", "label": "Next Background", "action": "theme-bg-next"},
+  "appearance.top-bar": {"icon": "󰍜", "label": "Toggle Top Bar", "action": "toggle-bar"},
+  "appearance.gaps": {"icon": "󰹑", "label": "Toggle Window Gaps", "action": "hypr-window-gaps"},
+  "appearance.transparency": {"icon": "󰂵", "label": "Toggle Window Transparency", "action": "hypr-window-transparency"},
+
+  // Capture
+  "capture.screenshot": {"icon": "󰄀", "label": "Screenshot", "aliases": ["screenshot"], "action": "screenshot"},
+  "capture.color": {"icon": "󰈊", "label": "Color Picker", "action": "color-picker"},
+
+  // Toggle
+  "toggle.passwordless-sudo": {"icon": "󰟵", "label": "Passwordless Sudo", "aliases": ["passwordless-sudo", "sudo"]},
+  "toggle.passwordless-sudo.15m": {"icon": "󰔟", "label": "15 Minutes", "action": "sudo-passwordless 15"},
+  "toggle.passwordless-sudo.30m": {"icon": "󰔟", "label": "30 Minutes", "action": "sudo-passwordless 30"},
+  "toggle.passwordless-sudo.1h": {"icon": "󰔟", "label": "1 Hour", "action": "sudo-passwordless 60"},
+  "toggle.passwordless-sudo.1d": {"icon": "󰔟", "label": "1 Day", "action": "sudo-passwordless 1440"},
+  "toggle.passwordless-sudo.permanent": {"icon": "󰌿", "label": "Permanent", "action": "sudo-passwordless permanent"},
+  "toggle.passwordless-sudo.disable": {"icon": "󰌾", "label": "Disable Now", "action": "sudo-passwordless --disable"},
+  "toggle.nightlight": {"icon": "󰔎", "label": "Night Light", "action": "toggle-nightlight"},
+  "toggle.idle": {"icon": "", "label": "Stay Awake (Idle Lock)", "action": "toggle-idle"},
+  "toggle.dnd": {"icon": "󰂛", "label": "Do Not Disturb", "action": "toggle-dnd"},
+  "toggle.bar": {"icon": "󰍜", "label": "Top Bar", "action": "toggle-bar"},
+
+  // System
+  "system.screensaver": {"icon": "󱄄", "label": "Screensaver", "action": "screensaver"},
+  "system.lock": {"icon": "", "label": "Lock", "action": "lock-screen"},
+  "system.suspend": {"icon": "󰒲", "label": "Suspend", "action": "systemctl suspend"},
+  "system.logout": {"icon": "󰍃", "label": "Logout", "action": "system-power logout"},
+  "system.reboot": {"icon": "󰜉", "label": "Reboot", "alt": "system.firmware", "action": "system-power reboot"},
+  "system.firmware": {"icon": "󰘚", "label": "Reboot to BIOS", "when": "[[ -d /sys/firmware/efi ]]", "action": "system-power firmware"},
+  "system.shutdown": {"icon": "󰐥", "label": "Shutdown", "action": "system-power shutdown"}
+}

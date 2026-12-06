@@ -1,0 +1,6 @@
+#!/usr/bin/ash
+# Handle power button while the initramfs is still PID 1.
+
+if [ "$(cat /proc/1/comm 2>/dev/null)" = init ]; then
+  poweroff -f
+fi

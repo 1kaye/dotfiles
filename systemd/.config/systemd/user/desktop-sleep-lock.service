@@ -1,0 +1,15 @@
+[Unit]
+Description=Lock desktop before suspend
+After=dbus.socket wayland-session-waitenv.service
+Requires=dbus.socket
+PartOf=graphical-session-pre.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/sleep-lock --monitor
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,82 @@
+#!/bin/bash
+
+# Pacman PreTransaction hook helper: creates a root Btrfs Snapper snapshot ONLY
+# during full system upgrades (`pacman -Syu` / `-Su` / `--sysupgrade`), never on
+# individual `pacman -S <pkg>` installs, and enforces a strict max of 3 snapshots.
+#
+# Test mode:
+#   desktop-pacman-snapshot --dry-run "pacman -Syu"
+
+set -euo pipefail
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+is_sysupgrade_args() {
+  local has_sync=0 has_upgrade=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      --) break ;;
+      --sync) has_sync=1 ;;
+      --sysupgrade) has_upgrade=1 ;;
+      --*) ;;
+      -*)
+        [[ $arg == *S* ]] && has_sync=1
+        [[ $arg == *u* ]] && has_upgrade=1
+        ;;
+    esac
+  done
+  (( has_sync == 1 && has_upgrade == 1 ))
+}
+
+if [[ ${1:-} == "--dry-run" ]]; then
+  shift
+  read -r -a test_argv <<<"${1:-}"
+  if (( ${#test_argv[@]} > 0 )) && [[ ${test_argv[0]##*/} == pacman ]]; then
+    if is_sysupgrade_args "${test_argv[@]:1}"; then
+      echo "MATCH_SYSUPGRADE"
+      exit 0
+    fi
+  fi
+  echo "SKIP_NOT_SYSUPGRADE"
+  exit 0
+fi
+
+# Walk ancestor processes to locate the invoking pacman process.
+found_sysupgrade=0
+pid=$PPID
+for _ in 1 2 3 4 5 6 7 8; do
+  [[ -r "/proc/$pid/cmdline" && -r "/proc/$pid/stat" ]] || break
+  mapfile -d '' -t argv <"/proc/$pid/cmdline" 2>/dev/null || argv=()
+  if (( ${#argv[@]} > 0 )); then
+    comm="${argv[0]##*/}"
+    if [[ $comm == "pacman" ]]; then
+      if is_sysupgrade_args "${argv[@]:1}"; then
+        found_sysupgrade=1
+      fi
+      break
+    fi
+  fi
+  ppid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null || echo 1)
+  [[ $ppid =~ ^[0-9]+$ && $ppid -gt 1 && $ppid -ne $pid ]] || break
+  pid=$ppid
+done
+
+if (( found_sysupgrade == 0 )); then
+  exit 0
+fi
+
+command -v snapper >/dev/null 2>&1 || exit 0
+[[ -f /etc/snapper/configs/root ]] || exit 0
+
+desc="pacman -Syu ($(date '+%Y-%m-%d %H:%M'))"
+if snapper --no-dbus -c root create --type single --cleanup-algorithm number --description "$desc" >/dev/null 2>&1 \
+  || snapper -c root create --type single --cleanup-algorithm number --description "$desc" >/dev/null 2>&1; then
+  # Immediately prune beyond NUMBER_LIMIT=3.
+  snapper --no-dbus -c root cleanup number >/dev/null 2>&1 \
+    || snapper -c root cleanup number >/dev/null 2>&1 || true
+  # Best-effort Limine snapshot sync if installed.
+  if command -v limine-snapper-sync >/dev/null 2>&1; then
+    limine-snapper-sync >/dev/null 2>&1 || true
+  fi
+fi
+exit 0

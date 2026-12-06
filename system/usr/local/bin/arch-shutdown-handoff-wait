@@ -1,0 +1,25 @@
+#!/bin/bash
+# Wait briefly for arch-shutdown-splash.service to finish taking over the
+# displays on shutdown/reboot before letting systemd tear down greetd,
+# user@.service (Hyprland + Quickshell), and session-.scope.
+# Returns immediately if arch-shutdown-splash.service is not starting.
+
+set -uo pipefail
+
+unit="arch-shutdown-splash.service"
+deadline=$((SECONDS + 4))
+
+while :; do
+  pending=0
+  while IFS= read -r line; do
+    case $line in
+      ActiveState=activating | Job=?*)
+        pending=1
+        break
+        ;;
+    esac
+  done < <(systemctl show -p ActiveState -p Job "$unit" 2>/dev/null || true)
+
+  (( pending == 0 || SECONDS >= deadline )) && exit 0
+  sleep 0.02
+done

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop.polkit",
+  "name": "Polkit Agent",
+  "version": "1.0.0",
+  "author": "Desktop",
+  "description": "Theme-aware authentication dialog for privileged actions.",
+  "desktop": {
+    "capabilities": [
+      "authentication"
+    ]
+  },
+  "kinds": [
+    "service"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "PolkitAgent.qml"
+  }
+}

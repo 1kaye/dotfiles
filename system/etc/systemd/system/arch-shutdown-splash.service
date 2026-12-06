@@ -1,0 +1,18 @@
+[Unit]
+Description=Custom kaye logo splash during shutdown and reboot
+DefaultDependencies=no
+Before=shutdown.target
+IgnoreOnIsolate=yes
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/local/bin/arch-shutdown-splash
+TimeoutStartSec=3s
+# Keep the detached VT63 KD_GRAPHICS holder alive until final poweroff/reset.
+KillMode=process
+StandardInput=null
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=reboot.target poweroff.target halt.target

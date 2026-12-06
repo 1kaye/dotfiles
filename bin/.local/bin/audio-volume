@@ -1,0 +1,52 @@
+#!/bin/bash
+
+# Adjust default audio sink volume via wpctl, clamped to 100%.
+# Usage: audio-volume <up|down|up-small|down-small|mute|mic-mute|status>
+
+set -euo pipefail
+
+action="${1:-status}"
+
+notify_shell() {
+  if command -v qs >/dev/null 2>&1; then
+    qs ipc call panel refresh audio >/dev/null 2>&1 || true
+  fi
+}
+
+case "$action" in
+  up | raise | +5 | +5%)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+    wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+    notify_shell
+    ;;
+  down | lower | -5 | 5%-)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+    wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%-
+    notify_shell
+    ;;
+  up-small | +1 | +1%)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+    wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 1%+
+    notify_shell
+    ;;
+  down-small | -1 | 1%-)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+    wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 1%-
+    notify_shell
+    ;;
+  mute | mute-toggle)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+    notify_shell
+    ;;
+  mic-mute)
+    wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+    notify_shell
+    ;;
+  status)
+    wpctl get-volume @DEFAULT_AUDIO_SINK@
+    ;;
+  *)
+    echo "Usage: audio-volume <up|down|up-small|down-small|mute|mic-mute|status>" >&2
+    exit 2
+    ;;
+esac

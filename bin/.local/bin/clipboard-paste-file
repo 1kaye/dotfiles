@@ -1,0 +1,42 @@
+#!/bin/bash
+
+# Copy a file/image to clipboard and paste it.
+# Supports both `[--copy-only] <mime-type> <path>` and `[--copy-only] <path> [mime-type]`.
+
+copy_only=false
+if [[ ${1:-} == "--copy-only" ]]; then
+  copy_only=true
+  shift
+fi
+
+arg1=${1:-}
+arg2=${2:-}
+
+if [[ -z $arg1 ]]; then
+  echo "Usage: clipboard-paste-file [--copy-only] <mime-type> <path> | <path> [mime-type]" >&2
+  exit 1
+fi
+
+if [[ -r $arg1 && ! -d $arg1 ]]; then
+  path="$arg1"
+  mime="${arg2:-$(file --brief --mime-type "$path" 2>/dev/null || echo "image/png")}"
+else
+  mime="$arg1"
+  path="$arg2"
+fi
+
+if [[ -z $mime || -z $path || ! -r $path ]]; then
+  echo "Usage: clipboard-paste-file [--copy-only] <mime-type> <path>" >&2
+  exit 1
+fi
+
+wl-copy --type "$mime" <"$path"
+
+[[ $copy_only == "true" ]] && exit 0
+
+sleep 0.15
+if command -v wtype >/dev/null 2>&1; then
+  wtype -M shift -k Insert -m shift 2>/dev/null || true
+else
+  hyprctl dispatch 'desktop.universal_paste()' >/dev/null 2>&1 || true
+fi

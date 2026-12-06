@@ -1,0 +1,26 @@
+#!/bin/bash
+
+# Lock the session on laptop lid close (skipping lock when docked to external monitors).
+
+set -euo pipefail
+
+lid_closed() {
+  local f
+  for f in /proc/acpi/button/lid/*/state; do
+    [[ -r $f ]] || continue
+    grep -qi 'closed' "$f" && return 0
+  done
+  return 1
+}
+
+external_monitor_connected() {
+  command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
+  hyprctl monitors all -j 2>/dev/null | jq -e '
+    any(.[]; (.name | test("^(eDP|LVDS|DSI)-") | not) and .name != "FALLBACK" and .disabled == false)
+  ' >/dev/null 2>&1
+}
+
+if lid_closed && ! external_monitor_connected; then
+  script_dir=$(dirname -- "$(readlink -f -- "$0")")
+  "$script_dir/lock-screen" >/dev/null 2>&1 || true
+fi

@@ -1,0 +1,76 @@
+#!/bin/bash
+
+# Cycle the active workspace through dwindle, floating, and scrolling layouts, or set one.
+# Usage: hypr-workspace-layout-toggle [next|back|dwindle|floating|scrolling]
+
+notify_layout() {
+  local state="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/workspace-layout-notification"
+  local last="" id
+  [[ -r $state ]] && read -r last <"$state" || true
+  if command -v notify-send >/dev/null 2>&1; then
+    id=$(notify-send -u low -p -r "${last:-0}" "Workspace Layout" "$1" 2>/dev/null || true)
+    if [[ $id =~ ^[0-9]+$ ]]; then
+      mkdir -p "$(dirname "$state")" && printf '%s\n' "$id" >"$state"
+    fi
+  fi
+}
+
+TARGET=${1:-next}
+if [[ ! $TARGET =~ ^(next|back|dwindle|floating|scrolling)$ ]]; then
+  echo "Usage: hypr-workspace-layout-toggle [next|back|dwindle|floating|scrolling]" >&2
+  exit 1
+fi
+
+ACTIVE_WORKSPACE=$(hyprctl activeworkspace -j | jq -r '.id')
+[[ $ACTIVE_WORKSPACE =~ ^[0-9]+$ ]] || exit 1
+MODES_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/workspace-layouts"
+MODE_FILE="$MODES_DIR/$ACTIVE_WORKSPACE.lua"
+
+CURRENT_MODE=$(hypr-workspace-layout-current)
+
+if [[ $TARGET == "back" ]]; then
+  case "$CURRENT_MODE" in
+    dwindle) NEW_MODE=scrolling ;;
+    scrolling) NEW_MODE=floating ;;
+    *) NEW_MODE=dwindle ;;
+  esac
+elif [[ $TARGET == "next" ]]; then
+  case "$CURRENT_MODE" in
+    dwindle) NEW_MODE=floating ;;
+    floating) NEW_MODE=scrolling ;;
+    *) NEW_MODE=dwindle ;;
+  esac
+else
+  NEW_MODE=$TARGET
+fi
+
+[[ $NEW_MODE == "$CURRENT_MODE" ]] && exit 0
+
+APPLIED=0
+if [[ $NEW_MODE == "floating" ]]; then
+  if hyprctl dispatch workspaceopt allfloat >/dev/null 2>&1; then
+    APPLIED=1
+  fi
+else
+  if [[ $CURRENT_MODE == "floating" ]]; then
+    hyprctl dispatch workspaceopt allfloat >/dev/null 2>&1 || true
+  fi
+  if hyprctl keyword workspace "$ACTIVE_WORKSPACE, layout:$NEW_MODE" >/dev/null 2>&1; then
+    APPLIED=1
+  fi
+fi
+
+case $NEW_MODE in
+  dwindle) SET_MESSAGE="Workspace switched to tiling (dwindle)" ;;
+  scrolling) SET_MESSAGE="Workspace switched to scrolling" ;;
+  *) SET_MESSAGE="Workspace switched to floating" ;;
+esac
+
+if (( APPLIED )); then
+  mkdir -p "$MODES_DIR"
+  printf 'mode = "%s"\n' "$NEW_MODE" >"$MODE_FILE"
+  notify_layout "$SET_MESSAGE"
+  if command -v qs >/dev/null 2>&1; then
+    qs ipc call desktop.workspaces refresh >/dev/null 2>&1 || true
+  fi
+fi

@@ -1,0 +1,74 @@
+#!/bin/bash
+
+# Enable, disable, toggle, or recover mirroring the internal display to every external monitor.
+# Usage: hypr-monitor-mirror {on|off|toggle|recover}
+
+set -euo pipefail
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/toggles"
+mirror_flag="$state_dir/internal-monitor-mirror"
+
+internal=$(hyprctl monitors all -j | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-")).name' | head -n 1)
+mapfile -t externals < <(hyprctl monitors -j | jq -r '.[] | select(.name | test("^(eDP|LVDS|DSI)-") | not).name')
+
+external_active() {
+  hyprctl monitors all -j 2>/dev/null | jq -e 'any(.[]; (.name | test("^(eDP|LVDS|DSI)-") | not) and .name != "FALLBACK" and .disabled == false)' >/dev/null 2>&1
+}
+
+on() {
+  if (( ${#externals[@]} == 0 )); then
+    notify-send -u low "Monitor Mirror" "No external monitor connected to mirror" 2>/dev/null || true
+    exit 1
+  fi
+
+  if [[ -z $internal ]]; then
+    notify-send -u low "Monitor Mirror" "No internal laptop display found to mirror" 2>/dev/null || true
+    exit 1
+  fi
+
+  for output in "$internal" "${externals[@]}"; do
+    if [[ ! $output =~ ^[A-Za-z0-9._-]+$ ]]; then
+      notify-send -u low "Monitor Mirror" "Unsafe monitor output name: $output" 2>/dev/null || true
+      exit 1
+    fi
+  done
+
+  mkdir -p "$state_dir"
+  local external
+  for external in "${externals[@]}"; do
+    hyprctl keyword monitor "$external,preferred,auto,1,mirror,$internal" >/dev/null
+  done
+  printf '%s\n' "${externals[@]}" >"$mirror_flag"
+}
+
+off() {
+  if [[ -f $mirror_flag ]]; then
+    rm -f "$mirror_flag"
+    hyprctl reload >/dev/null 2>&1 || true
+  fi
+}
+
+toggle() {
+  if [[ -f $mirror_flag ]]; then
+    off
+  else
+    on
+  fi
+}
+
+recover() {
+  if ! external_active && [[ -f $mirror_flag ]]; then
+    off
+  fi
+}
+
+case "${1:-}" in
+  on) on ;;
+  off) off ;;
+  toggle) toggle ;;
+  recover) recover ;;
+  *)
+    echo "Usage: $(basename "$0") {on|off|toggle|recover}" >&2
+    exit 1
+    ;;
+esac

@@ -1,0 +1,16 @@
+# One-shot autologin after the disk unlock (single password per boot), and a
+# Wayland login screen whenever the session ends.
+
+[terminal]
+vt = 1
+
+[general]
+service = "arch-login"
+
+[initial_session]
+command = "systemd-cat --identifier=arch-session uwsm start -e -D Hyprland hyprland.desktop"
+user = "ikaye"
+
+[default_session]
+command = "Hyprland -c /usr/local/share/desktop-greeter/hyprland-greeter.lua"
+user = "greeter"

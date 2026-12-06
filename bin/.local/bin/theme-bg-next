@@ -1,0 +1,43 @@
+#!/bin/bash
+
+# Cycle to the next wallpaper for the current theme.
+
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/desktop"
+CURRENT_DIR="$STATE_DIR/current"
+CURRENT_BG="$CURRENT_DIR/background"
+THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/desktop/themes"
+USER_BG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/desktop/backgrounds"
+
+slug="tokyo-night"
+if [[ -r "$CURRENT_DIR/theme.slug" ]]; then
+  slug=$(<"$CURRENT_DIR/theme.slug")
+elif [[ -r "$CURRENT_DIR/theme.name" ]]; then
+  slug=$(tr '[:upper:]' '[:lower:]' <"$CURRENT_DIR/theme.name" | tr ' _' '--')
+fi
+
+mapfile -t backgrounds < <(
+  for dir in "$THEMES_DIR/$slug/backgrounds" "$USER_BG_DIR/$slug"; do
+    [[ -d $dir ]] || continue
+    find -L "$dir" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.bmp' \) 2>/dev/null
+  done | sort -u
+)
+
+if (( ${#backgrounds[@]} == 0 )); then
+  notify-send -u low "Background" "No backgrounds found for theme $slug" 2>/dev/null || true
+  exit 0
+fi
+
+current=""
+[[ -L $CURRENT_BG ]] && current=$(readlink -f "$CURRENT_BG" 2>/dev/null || true)
+
+next_idx=0
+for i in "${!backgrounds[@]}"; do
+  if [[ $(readlink -f "${backgrounds[i]}" 2>/dev/null || printf '%s' "${backgrounds[i]}") == "$current" ]]; then
+    next_idx=$(( (i + 1) % ${#backgrounds[@]} ))
+    break
+  fi
+done
+
+exec theme-bg-set "${backgrounds[next_idx]}"

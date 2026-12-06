@@ -1,0 +1,8 @@
+#!/bin/sh
+# Re-apply ASUS battery charge threshold on resume if UPower charge limit is enabled.
+
+case "$1" in
+  post)
+    /usr/local/bin/apply-battery-charge-threshold || true
+    ;;
+esac

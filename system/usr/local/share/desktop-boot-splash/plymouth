@@ -1,0 +1,162 @@
+#!/usr/bin/ash
+# Plymouth-compatible client shim for busybox initramfs hooks (such as Arch's
+# stock `encrypt` hook). Implements --ping, ask-for-password, display-message,
+# and quit without requiring Plymouth.
+
+run=/run/desktop-splash
+
+alive() {
+  [ -r "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null
+}
+
+answering() {
+  local request pid
+  [ -r "$run/answering" ] || return 1
+  read -r request pid <"$run/answering"
+  [ "$request" = "$1" ] && kill -0 "$pid" 2>/dev/null
+}
+
+unlocked() {
+  local open="" skip="" count=0 argument
+
+  for argument in $1; do
+    if [ -n "$skip" ]; then
+      skip=""
+    elif [ -z "$open" ]; then
+      case $argument in open | luksOpen) open=1 ;; esac
+    else
+      case $argument in
+        --type | -M) skip=1 ;;
+        -*) ;;
+        *)
+          count=$((count + 1))
+          if [ "$count" = 2 ]; then
+            [ -e "/dev/mapper/$argument" ]
+            return
+          fi
+          ;;
+      esac
+    fi
+  done
+  return 1
+}
+
+unlocked_elsewhere() {
+  [ -n "$1" ] || return 0
+  printf '%s\n' "$1" >"$run/unlocked.new" && mv "$run/unlocked.new" "$run/unlocked"
+}
+
+wait_ready() {
+  local i=0
+  while [ ! -e "$run/ready" ]; do
+    alive "$run/session.pid" || return 1
+    [ "$i" -lt 200 ] || return 1
+    sleep 0.1
+    i=$((i + 1))
+  done
+}
+
+console() {
+  local command=$1 tries=$2 status
+
+  /usr/lib/desktop-splash/stop
+  while :; do
+    unlocked "$command" && return 0
+    if eval "$command"; then
+      return 0
+    else
+      status=$?
+    fi
+    if [ "$tries" -gt 0 ]; then
+      tries=$((tries - 1))
+      [ "$tries" -gt 0 ] || return "$status"
+    fi
+  done
+}
+
+ask_for_password() {
+  local command="" tries=0 id="" status reply answer
+
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --command=*) command=${1#--command=} ;;
+      --command) shift; command=$1 ;;
+      --number-of-tries=*) tries=${1#--number-of-tries=} ;;
+      --number-of-tries) shift; tries=$1 ;;
+      --prompt) shift ;;
+    esac
+    shift
+  done
+
+  [ -n "$command" ] || return 1
+
+  if ! wait_ready || [ -e "$run/console-keys" ]; then
+    console "$command" "$tries"
+    return
+  fi
+
+  rm -f "$run/result"
+  mkfifo -m 0600 "$run/result"
+  exec 3<>"$run/result"
+
+  while :; do
+    if unlocked "$command"; then
+      unlocked_elsewhere "$id"
+      status=0
+      break
+    fi
+
+    id=$(( $(cat "$run/last-request" 2>/dev/null || echo 0) + 1 ))
+    echo "$id" >"$run/last-request"
+    printf 'id=%s\ncommand=%s\n' "$id" "$command" >"$run/request.new"
+    mv "$run/request.new" "$run/request"
+
+    status=""
+    while [ -z "$status" ]; do
+      if read -r -t 1 -n 1 -u 3 _; then
+        read -r -u 3 reply answer
+        [ "$reply" = "$id" ] && status=$answer
+      elif ! answering "$id" && unlocked "$command"; then
+        unlocked_elsewhere "$id"
+        status=0
+      elif ! alive "$run/session.pid" && ! answering "$id"; then
+        exec 3>&-
+        rm -f "$run/request" "$run/result" "$run/answering"
+        console "$command" "$tries"
+        return
+      fi
+    done
+
+    [ "$status" = 0 ] && break
+    if [ "$tries" -gt 0 ]; then
+      tries=$((tries - 1))
+      [ "$tries" -gt 0 ] || break
+    fi
+  done
+
+  exec 3>&-
+  rm -f "$run/request" "$run/result" "$run/answering"
+  return "$status"
+}
+
+display_message() {
+  local text=""
+
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --text=*) text=${1#--text=} ;;
+      --text) shift; text=$1 ;;
+    esac
+    shift
+  done
+
+  printf '%s\n' "$text" >"$run/message.new" && mv "$run/message.new" "$run/message"
+}
+
+case $1 in
+  --ping) alive "$run/session.pid" ;;
+  ask-for-password) shift; ask_for_password "$@" ;;
+  display-message) shift; display_message "$@" ;;
+  quit | --quit) /usr/lib/desktop-splash/stop ;;
+  *) exit 0 ;;
+esac

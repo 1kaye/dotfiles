@@ -1,0 +1,23 @@
+#!/bin/bash
+# Re-apply the battery charge limit when UPower has charge limiting enabled
+# (/var/lib/upower/charging-threshold-status contains '1'). Respects
+# `battery-limit off` and `battery-limit once` cleanly.
+
+set -euo pipefail
+shopt -s nullglob
+
+status_file=/var/lib/upower/charging-threshold-status
+limit=80
+
+if [[ -r /etc/battery-charge-limit ]]; then
+  read -r cfg </etc/battery-charge-limit || true
+  [[ $cfg =~ ^[0-9]+$ ]] && limit=$cfg
+fi
+
+if grep -qx '1' "$status_file" 2>/dev/null; then
+  for bat in /sys/class/power_supply/BAT*/charge_control_end_threshold; do
+    [[ -w $bat ]] && echo "$limit" >"$bat" 2>/dev/null || true
+  done
+fi
+
+exit 0

@@ -1,0 +1,130 @@
+#!/bin/bash
+
+# Show or adjust display backlight brightness via brightnessctl.
+# Supports both simple actions (up|down|up-small|down-small|min|max|status|get)
+# and Monitor panel flags ([--no-osd] [--monitor <name>] [<N%>|<+N%>|<N%->|off|on]).
+
+set -euo pipefail
+
+monitor=""
+
+while (( $# > 0 )); do
+  case "$1" in
+    --no-osd)
+      shift
+      ;;
+    --monitor)
+      (( $# >= 2 )) || exit 1
+      monitor="$2"
+      shift 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+parse_percent() {
+  local line="${1%%$'\n'*}" pct
+  IFS=, read -r _ _ _ pct _ <<<"$line"
+  pct=${pct%\%}
+  [[ $pct =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$pct"
+}
+
+current_brightness() {
+  local out
+  out=$(brightnessctl -c backlight -m 2>/dev/null) || return 1
+  parse_percent "$out"
+}
+
+monitor_is_internal() {
+  [[ $monitor =~ ^(eDP|LVDS|DSI)- ]]
+}
+
+use_backlight_display() {
+  [[ -z $monitor ]] || monitor_is_internal
+}
+
+action="${1:-get}"
+
+if [[ $action == "off" ]]; then
+  hyprctl dispatch 'hl.dsp.dpms({ action = "disable" })' >/dev/null 2>&1 \
+    || hyprctl dispatch dpms off >/dev/null 2>&1 || true
+  exit 0
+elif [[ $action == "on" ]]; then
+  hyprctl monitors -j 2>/dev/null | jq -e '[.[] | select(.disabled == false)] | length > 0 and all(.dpmsStatus)' >/dev/null 2>&1 && exit 0
+  hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })' >/dev/null 2>&1 \
+    || hyprctl dispatch dpms on >/dev/null 2>&1 || true
+  exit 0
+fi
+
+# External monitors without DDC/backlight exit non-zero cleanly so callers know
+# they have no hardware backlight slider instead of dimming the laptop screen.
+if ! use_backlight_display; then
+  exit 1
+fi
+
+if [[ $action == "status" || $action == "get" ]]; then
+  current_brightness
+  exit 0
+fi
+
+# Prevent overlapping key-repeat events from racing.
+exec {lock_fd}>"${XDG_RUNTIME_DIR:-/tmp}/desktop-brightness.lock"
+flock -n "$lock_fd" || exit 0
+
+current=$(current_brightness) || exit 1
+
+case "$action" in
+  up | +5 | +5%)
+    if (( current < 5 )); then
+      target=$(( current + 1 ))
+    else
+      target=$(( current + 5 ))
+    fi
+    (( target > 100 )) && target=100
+    step="${target}%"
+    ;;
+  down | -5 | 5%-)
+    if (( current <= 5 )); then
+      target=$(( current - 1 ))
+    else
+      target=$(( current - 5 ))
+    fi
+    (( target < 1 )) && target=1
+    step="${target}%"
+    ;;
+  up-small | +1 | +1%)
+    target=$(( current + 1 ))
+    (( target > 100 )) && target=100
+    step="${target}%"
+    ;;
+  down-small | -1 | 1%-)
+    target=$(( current - 1 ))
+    (( target < 1 )) && target=1
+    step="${target}%"
+    ;;
+  min)
+    step="1%"
+    ;;
+  max)
+    step="100%"
+    ;;
+  *%)
+    step="$action"
+    ;;
+  [0-9]*)
+    step="${action}%"
+    ;;
+  *)
+    echo "Usage: display-brightness [--no-osd] [--monitor <name>] [get|status|up|down|up-small|down-small|min|max|<N%>|<+N%>|<N%->|off|on]" >&2
+    exit 2
+    ;;
+esac
+
+brightnessctl -c backlight -m set "$step" >/dev/null 2>&1
+
+if command -v qs >/dev/null 2>&1; then
+  qs ipc call panel refresh display >/dev/null 2>&1 || true
+fi

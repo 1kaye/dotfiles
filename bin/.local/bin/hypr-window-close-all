@@ -1,0 +1,31 @@
+#!/bin/bash
+
+# Close all open Hyprland windows via batch IPC and focus workspace 1.
+# Usage: hypr-window-close-all [--wait]
+
+clients=$(hyprctl clients -j) || exit 1
+
+if [[ ${1:-} == "--wait" ]]; then
+  pids=$(jq -r '[.[].pid | select(. > 0)] | unique | join(",")' <<<"$clients")
+  if [[ -n $pids ]]; then
+    pidwait --euid "$UID" --pid "$pids" &
+    waiter=$!
+  fi
+fi
+
+batch=$(jq -r '[.[].address | select(length > 0) | "dispatch hl.dsp.window.close({ window = \"address:\(.)\" })"] | join(" ; ")' <<<"$clients")
+if [[ -n $batch ]]; then
+  if ! hyprctl --batch "$batch" >/dev/null 2>&1; then
+    fallback=$(jq -r '[.[].address | select(length > 0) | "dispatch closewindow address:\(.)"] | join(" ; ")' <<<"$clients")
+    hyprctl --batch "$fallback" >/dev/null
+  fi
+fi
+
+# Focus the monitor's first workspace if per-monitor workspaces helper is loaded, else workspace 1
+hyprctl dispatch 'desktop.workspaces.focus(1)' >/dev/null 2>&1 \
+  || hyprctl dispatch 'workspaces.focus(1)' >/dev/null 2>&1 \
+  || hyprctl dispatch workspace 1 >/dev/null
+
+if [[ -n ${waiter:-} ]]; then
+  wait "$waiter" || (( $? == 1 ))
+fi

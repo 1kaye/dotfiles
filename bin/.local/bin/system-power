@@ -1,0 +1,123 @@
+#!/bin/bash
+
+# Clean desktop power actions (reboot, firmware, shutdown/poweroff, logout) with
+# instant external monitor blanking, laptop-only random-once KAYE animation cover,
+# and graceful window closing.
+# Usage: system-power <reboot|firmware|shutdown|poweroff|logout>
+
+set -euo pipefail
+
+action="${1:-}"
+case "$action" in
+  reboot | firmware | shutdown | poweroff | logout) ;;
+  *)
+    echo "Usage: system-power <reboot|firmware|shutdown|poweroff|logout>" >&2
+    exit 2
+    ;;
+esac
+
+if [[ $action == "logout" ]]; then
+  if command -v uwsm >/dev/null 2>&1; then
+    exec uwsm stop
+  else
+    exec hyprctl dispatch exit
+  fi
+fi
+
+# Re-exec detached in its own transient user unit so closing windows/menus
+# cannot terminate the shutdown sequence before systemctl runs.
+if [[ ${SYSTEM_POWER_DETACHED:-0} != "1" ]]; then
+  self=$(readlink -f -- "$0")
+  if command -v systemd-run >/dev/null 2>&1; then
+    env_args=(--setenv=SYSTEM_POWER_DETACHED=1)
+    [[ -n ${WAYLAND_DISPLAY:-} ]] && env_args+=(--setenv="WAYLAND_DISPLAY=$WAYLAND_DISPLAY")
+    [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && env_args+=(--setenv="HYPRLAND_INSTANCE_SIGNATURE=$HYPRLAND_INSTANCE_SIGNATURE")
+    [[ -n ${XDG_RUNTIME_DIR:-} ]] && env_args+=(--setenv="XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR")
+    [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && env_args+=(--setenv="DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS")
+    [[ -n ${PATH:-} ]] && env_args+=(--setenv="PATH=$PATH")
+
+    if systemd-run --user --quiet --collect "${env_args[@]}" -- "$self" "$action"; then
+      exit 0
+    fi
+  fi
+
+  SYSTEM_POWER_DETACHED=1 setsid -f "$self" "$action" </dev/null >/dev/null 2>&1
+  exit 0
+fi
+
+external_monitors=()
+
+dpms_external_off() {
+  command -v hyprctl >/dev/null 2>&1 || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  mapfile -t external_monitors < <(
+    hyprctl monitors -j 2>/dev/null \
+      | jq -r '.[] | select((.name | test("^(eDP|LVDS|DSI)"; "i")) | not) | .name' 2>/dev/null \
+      || true
+  )
+  local mon
+  for mon in "${external_monitors[@]}"; do
+    [[ -n $mon ]] || continue
+    hyprctl dispatch "hl.dsp.dpms({ action = \"off\", monitor = \"$mon\" })" >/dev/null 2>&1 \
+      || hyprctl dispatch dpms off "$mon" >/dev/null 2>&1 || true
+  done
+}
+
+dpms_external_on() {
+  command -v hyprctl >/dev/null 2>&1 || return 0
+  local mon
+  for mon in "${external_monitors[@]}"; do
+    [[ -n $mon ]] || continue
+    hyprctl dispatch "hl.dsp.dpms({ action = \"on\", monitor = \"$mon\" })" >/dev/null 2>&1 \
+      || hyprctl dispatch dpms on "$mon" >/dev/null 2>&1 || true
+  done
+}
+
+show_cover() {
+  local raw=""
+  if command -v qs >/dev/null 2>&1; then
+    raw=$(qs ipc call shell showShutdownCover 2>/dev/null | tr -dc '0-9' || true)
+  fi
+  if [[ $raw =~ ^[0-9]+$ ]] && (( raw >= 400 && raw <= 6000 )); then
+    printf '%s\n' "$raw"
+  else
+    printf '2350\n'
+  fi
+}
+
+hide_cover() {
+  if command -v qs >/dev/null 2>&1; then
+    qs ipc call shell hideShutdownCover >/dev/null 2>&1 || true
+  fi
+}
+
+script_dir=$(dirname -- "$(readlink -f -- "$0")")
+close_all="$script_dir/hypr-window-close-all"
+[[ -x $close_all ]] || close_all="hypr-window-close-all"
+
+# 1. Immediately power down all external monitors (laptop-only shutdown splash).
+dpms_external_off
+
+# 2. Show laptop-only ShutdownCover and wait until its one-shot KAYE animation
+#    has fully settled onto the static wordmark before closing windows / handoff.
+anim_ms=$(show_cover)
+wait_ms=$(( anim_ms + 250 ))
+wait_sec=$(awk -v ms="$wait_ms" 'BEGIN { printf "%.2f", ms / 1000.0 }')
+sleep "$wait_sec"
+
+if command -v "$close_all" >/dev/null 2>&1 || [[ -x $close_all ]]; then
+  timeout 4 "$close_all" --wait >/dev/null 2>&1 || true
+fi
+
+sys_args=(poweroff --no-wall)
+if [[ $action == "reboot" ]]; then
+  sys_args=(reboot --no-wall)
+elif [[ $action == "firmware" ]]; then
+  sys_args=(reboot --firmware-setup --no-wall)
+fi
+
+if ! systemctl "${sys_args[@]}"; then
+  hide_cover
+  dpms_external_on
+  exit 1
+fi

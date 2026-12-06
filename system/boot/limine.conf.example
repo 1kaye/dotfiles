@@ -1,0 +1,21 @@
+# Example /boot/limine.conf (copy to /boot/limine.conf and replace <LUKS-PARTUUID>
+# with your encrypted root partition's PARTUUID from `blkid`).
+#
+# timeout: 0 + quiet: yes boots straight into Arch without showing the menu;
+# holding Shift/Space/Esc during boot reveals the menu with the Fallback text entry.
+# Permissions on /boot/limine.conf should remain root-only (0600 or 0700).
+
+timeout: 0
+quiet: yes
+
+/Arch Linux
+    protocol: linux
+    path: boot():/vmlinuz-linux
+    cmdline: cryptdevice=PARTUUID=<LUKS-PARTUUID>:root root=/dev/mapper/root rw rootflags=subvol=@ quiet splash loglevel=0 rd.udev.log_level=0 udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer initramfs_async=0 systemd.tty.term.console=dumb
+    module_path: boot():/initramfs-linux.img
+
+/Arch Linux (Fallback — Text Mode)
+    protocol: linux
+    path: boot():/vmlinuz-linux
+    cmdline: cryptdevice=PARTUUID=<LUKS-PARTUUID>:root root=/dev/mapper/root rw rootflags=subvol=@ loglevel=3 rd.udev.log_level=3
+    module_path: boot():/initramfs-linux-fallback.img

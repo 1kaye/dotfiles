@@ -1,0 +1,25 @@
+#!/bin/bash
+
+# Lock the screen via Quickshell lock service (falling back to hyprlock if unavailable).
+
+set -euo pipefail
+
+# Dismiss any active screensaver cleanly before locking.
+pkill -f '[q]uickshell/screensaver/shell\.qml' 2>/dev/null || true
+
+if command -v qs >/dev/null 2>&1; then
+  reply=$(qs ipc call lock lock 2>/dev/null || true)
+  if [[ -n $reply && $reply != *"missing-pam"* && $reply != *"not found"* ]]; then
+    exit 0
+  fi
+  # Check if lock service actually accepted or is already locked
+  if qs ipc call lock isLocked 2>/dev/null | grep -qiE '^(true|1)$'; then
+    exit 0
+  fi
+fi
+
+if command -v hyprlock >/dev/null 2>&1; then
+  pidof hyprlock >/dev/null 2>&1 || exec hyprlock
+else
+  exec loginctl lock-session
+fi

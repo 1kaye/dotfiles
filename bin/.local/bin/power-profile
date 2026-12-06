@@ -1,0 +1,143 @@
+#!/bin/bash
+
+# Manage power profiles via powerprofilesctl, persisting separate AC vs. battery preferences.
+# Usage:
+#   power-profile init
+#   power-profile list [--active-state]
+#   power-profile current
+#   power-profile set [ac|battery|autodetect] <profile>
+
+set -euo pipefail
+
+state_dir="${DESKTOP_POWER_PROFILE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/desktop/power-profile}"
+power_supply_path="${DESKTOP_POWER_SUPPLY_PATH:-/sys/class/power_supply}"
+
+usage() {
+  echo "Usage: power-profile <init|list [--active-state]|current|set [ac|battery|autodetect] <profile>>" >&2
+  exit 2
+}
+
+detect_power_source() {
+  if command -v busctl >/dev/null 2>&1; then
+    local on_battery
+    on_battery=$(busctl get-property org.freedesktop.UPower /org/freedesktop/UPower org.freedesktop.UPower OnBattery 2>/dev/null || true)
+    if [[ $on_battery == "b true" ]]; then
+      printf 'battery\n'
+      return 0
+    elif [[ $on_battery == "b false" ]]; then
+      printf 'ac\n'
+      return 0
+    fi
+  fi
+
+  local supply supply_type
+  for supply in "$power_supply_path"/*; do
+    [[ -r $supply/type && -r $supply/online ]] || continue
+    supply_type=$(<"$supply/type")
+    [[ $supply_type == "Mains" || $supply_type == "USB" ]] || continue
+    if [[ $(<"$supply/online") == "1" ]]; then
+      printf 'ac\n'
+      return 0
+    fi
+  done
+
+  printf 'battery\n'
+}
+
+list_profiles() {
+  local with_state=${1:-0}
+  powerprofilesctl list 2>/dev/null |
+    awk -v with_state="$with_state" '/^\s*[* ]\s*[a-zA-Z0-9-]+:$/ {
+      active = ($1 == "*") ? 1 : 0
+      gsub(/^[*[:space:]]+|:$/, "")
+      print $0 (with_state ? "\t" active : "")
+    }' |
+    tac
+}
+
+apply_profile() {
+  local source_key="$1"
+  local requested_profile="${2:-}"
+  local state_file profile
+  local -a profiles
+
+  [[ $source_key == "autodetect" ]] && source_key=$(detect_power_source)
+  [[ $source_key == "ac" || $source_key == "battery" ]] || usage
+
+  mapfile -t profiles < <(list_profiles 0)
+
+  profile_available() {
+    [[ " ${profiles[*]} " == *" $1 "* ]]
+  }
+
+  state_file="$state_dir/$source_key"
+  profile=""
+
+  if [[ -n $requested_profile ]]; then
+    if ! profile_available "$requested_profile"; then
+      echo "Power profile is not available: $requested_profile" >&2
+      exit 1
+    fi
+    profile="$requested_profile"
+  elif [[ -r $state_file ]]; then
+    profile=$(<"$state_file")
+  fi
+
+  if [[ -z $profile ]] || ! profile_available "$profile"; then
+    if [[ $source_key == "ac" ]] && profile_available performance; then
+      profile="performance"
+    elif profile_available balanced; then
+      profile="balanced"
+    elif (( ${#profiles[@]} > 0 )); then
+      profile="${profiles[0]}"
+    else
+      exit 1
+    fi
+  fi
+
+  powerprofilesctl set "$profile"
+
+  if [[ -n $requested_profile ]]; then
+    mkdir -p "$state_dir"
+    printf '%s\n' "$requested_profile" >"$state_file"
+  fi
+
+  if command -v qs >/dev/null 2>&1; then
+    qs ipc call panel refresh power >/dev/null 2>&1 || true
+  fi
+}
+
+cmd="${1:-current}"
+shift || true
+
+case "$cmd" in
+  init)
+    (( $# <= 1 )) || usage
+    apply_profile "${1:-autodetect}" ""
+    ;;
+  list)
+    if [[ ${1:-} == "--active-state" && $# -eq 1 ]]; then
+      list_profiles 1
+    elif (( $# == 0 )); then
+      list_profiles 0
+    else
+      usage
+    fi
+    ;;
+  current)
+    (( $# == 0 )) || usage
+    powerprofilesctl get
+    ;;
+  set)
+    if (( $# == 1 )); then
+      apply_profile autodetect "$1"
+    elif (( $# == 2 )); then
+      apply_profile "$1" "$2"
+    else
+      usage
+    fi
+    ;;
+  *)
+    usage
+    ;;
+esac

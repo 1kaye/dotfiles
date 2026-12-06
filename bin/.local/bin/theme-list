@@ -1,0 +1,22 @@
+#!/bin/bash
+
+# List available desktop themes.
+# Usage: theme-list [--folders]
+
+set -euo pipefail
+
+THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/desktop/themes"
+folders_only=false
+[[ ${1:-} == "--folders" ]] && folders_only=true
+
+[[ -d $THEMES_DIR ]] || exit 0
+
+for dir in "$THEMES_DIR"/*; do
+  [[ -d $dir ]] || continue
+  slug=$(basename -- "$dir")
+  if [[ $folders_only == "true" ]]; then
+    printf '%s\n' "$slug"
+  else
+    printf '%s\n' "$slug" | sed -E 's/-/ /g; s/\b(.)/\u\1/g'
+  fi
+done | sort

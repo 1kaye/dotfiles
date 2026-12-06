@@ -1,0 +1,106 @@
+#!/bin/bash
+
+# Toggle nightlight color temperature via hyprsunset (4000K vs 6500K/identity).
+# State is persisted in ~/.local/state/desktop/nightlight.
+# Usage: toggle-nightlight [toggle|on|off|--status]
+
+set -euo pipefail
+
+ON_TEMP=4000
+OFF_TEMP=6500
+IDENTITY_TEMP=6000
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/desktop"
+state_file="$state_dir/nightlight"
+
+current_temp() {
+  local output
+  output=$(hyprctl hyprsunset temperature 2>/dev/null) || return 0
+  [[ $output =~ [0-9]+ ]] && printf '%s\n' "${BASH_REMATCH[0]}"
+}
+
+status_json() {
+  local temp enabled temp_json=null
+  temp=$(current_temp)
+  if [[ -n $temp ]]; then
+    temp_json=$((10#$temp))
+  fi
+  if [[ -n $temp ]] && (( temp_json < IDENTITY_TEMP )); then
+    enabled=true
+  elif [[ -z $temp && -f $state_file && $(<"$state_file") == "on" ]]; then
+    enabled=true
+  else
+    enabled=false
+  fi
+  printf '{"enabled":%s,"temperature":%s}\n' "$enabled" "$temp_json"
+}
+
+action="${1:-toggle}"
+if [[ $action == "--status" || $action == "status" ]]; then
+  status_json
+  exit 0
+fi
+
+# Ensure hyprsunset is running.
+starting=false
+if ! pgrep -x hyprsunset >/dev/null 2>&1; then
+  if command -v uwsm-app >/dev/null 2>&1; then
+    setsid uwsm-app -- hyprsunset >/dev/null 2>&1 &
+  else
+    setsid hyprsunset >/dev/null 2>&1 &
+  fi
+  starting=true
+else
+  pid=$(pgrep -nx hyprsunset 2>/dev/null || true)
+  elapsed=$(ps -o etimes= -p "${pid:-0}" 2>/dev/null | tr -d ' ' || echo 0)
+  if [[ $elapsed =~ ^[0-9]+$ ]] && (( elapsed < 3 )); then
+    starting=true
+  fi
+fi
+
+cur=$(current_temp)
+case "$action" in
+  on)
+    target=$ON_TEMP
+    ;;
+  off)
+    target=$OFF_TEMP
+    ;;
+  toggle)
+    if [[ -n $cur ]] && (( 10#$cur < IDENTITY_TEMP )); then
+      target=$OFF_TEMP
+    elif [[ -z $cur && -f $state_file && $(<"$state_file") == "on" ]]; then
+      target=$OFF_TEMP
+    else
+      target=$ON_TEMP
+    fi
+    ;;
+  *)
+    echo "Usage: toggle-nightlight [toggle|on|off|--status]" >&2
+    exit 2
+    ;;
+esac
+
+# Retry briefly when hyprsunset is freshly started so its boot default does not override us.
+for _ in {1..10}; do
+  hyprctl hyprsunset temperature "$target" >/dev/null 2>&1 || true
+  if [[ $starting == "false" && $(current_temp) == "$target" ]]; then
+    break
+  fi
+  sleep 0.2
+  [[ $(current_temp) == "$target" ]] && break
+done
+
+mkdir -p "$state_dir"
+if (( target == OFF_TEMP )); then
+  hyprctl hyprsunset identity >/dev/null 2>&1 || true
+  printf 'off\n' >"$state_file"
+  notify-send -u low "Nightlight" "Disabled (6500K)" 2>/dev/null || true
+else
+  printf 'on\n' >"$state_file"
+  notify-send -u low "Nightlight" "Enabled (${ON_TEMP}K)" 2>/dev/null || true
+fi
+
+if command -v qs >/dev/null 2>&1; then
+  qs ipc call indicators refresh >/dev/null 2>&1 || true
+fi

@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep graphical sessions alive until shutdown splash takes over
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStop=/usr/local/bin/arch-shutdown-handoff-wait
+TimeoutStopSec=5s

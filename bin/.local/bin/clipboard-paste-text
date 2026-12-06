@@ -1,0 +1,85 @@
+#!/bin/bash
+
+# Copy text (by history index or literal string) to clipboard and paste it.
+# Usage:
+#   clipboard-paste-text [--shift-insert|--universal] [--copy-only] --history-index <index>
+#   clipboard-paste-text [--shift-insert|--universal] [--copy-only] <index|text>
+
+use_shift_insert=false
+use_universal=false
+copy_only=false
+history_index=""
+text=""
+
+while (( $# > 0 )); do
+  case "$1" in
+    --shift-insert)
+      use_shift_insert=true
+      shift
+      ;;
+    --universal)
+      use_universal=true
+      shift
+      ;;
+    --copy-only)
+      copy_only=true
+      shift
+      ;;
+    --history-index)
+      if (( $# < 2 )); then
+        echo "Usage: clipboard-paste-text [--shift-insert|--universal] [--copy-only] [--history-index <index>|<index|text>]" >&2
+        exit 1
+      fi
+      history_index="$2"
+      shift 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+history_path="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/clipboard-history.json"
+
+copy_history_entry() {
+  local idx="$1" entry_json
+  [[ $idx =~ ^[0-9]+$ ]] || return 1
+  [[ -r $history_path ]] || return 1
+  entry_json=$(jq -ce --argjson index "$idx" '
+    .[$index] | select(type == "object" and .type == "text" and (.text | type == "string")) | .text
+  ' "$history_path" 2>/dev/null) || return 1
+  jq -rj '.' <<<"$entry_json" | wl-copy
+}
+
+if [[ -n $history_index ]]; then
+  copy_history_entry "$history_index" || exit 0
+  [[ $copy_only == "true" ]] || use_shift_insert=true
+elif (( $# == 1 )) && [[ $1 =~ ^[0-9]+$ ]] && [[ -r $history_path ]] && copy_history_entry "$1"; then
+  [[ $copy_only == "true" ]] || use_shift_insert=true
+else
+  text=${1:-}
+  [[ -n $text ]] || exit 0
+  printf '%s' "$text" | wl-copy
+fi
+
+[[ $copy_only == "true" ]] && exit 0
+
+sleep 0.15
+
+paste_shift_insert() {
+  if command -v wtype >/dev/null 2>&1; then
+    wtype -M shift -k Insert -m shift 2>/dev/null || true
+  else
+    hyprctl dispatch 'desktop.universal_paste()' >/dev/null 2>&1 || true
+  fi
+}
+
+if [[ $use_universal == "true" ]]; then
+  hyprctl dispatch 'desktop.universal_paste()' >/dev/null 2>&1 || paste_shift_insert
+elif [[ $use_shift_insert == "true" ]]; then
+  paste_shift_insert
+elif command -v wtype >/dev/null 2>&1; then
+  wtype -- "$text" 2>/dev/null || true
+else
+  hyprctl dispatch 'desktop.universal_paste()' >/dev/null 2>&1 || true
+fi

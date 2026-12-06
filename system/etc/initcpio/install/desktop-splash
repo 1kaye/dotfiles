@@ -1,0 +1,126 @@
+#!/bin/bash
+# Builds the Plymouth-free graphical LUKS unlock splash into the initramfs:
+# sway (pixman software renderer) + seatd + Quickshell (Qt Quick software
+# backend) drawing the centered custom logo, unlock prompt, and progress bar.
+
+build() {
+  local source=/usr/local/share/desktop-boot-splash
+  local qt=/usr/lib/qt6 module plugin file script keyboard
+  local font=/usr/share/fonts/noto/NotoSansMono-Regular.ttf
+  local arrow=/usr/share/icons/Adwaita/cursors/default
+
+  if [[ " ${HOOKS[*]} " == *" plymouth "* ]]; then
+    error "desktop-splash replaces the plymouth hook; remove plymouth from HOOKS"
+    return 1
+  fi
+
+  # Build empty libicudata stub first so add_binary skips the 32 MiB ICU table.
+  desktop_splash_icu_stub
+  map add_binary sway seatd seatd-launch quickshell
+
+  # Qt6 Wayland plugins and QML modules loaded at runtime via dlopen.
+  for plugin in platforms/libqwayland.so wayland-shell-integration/libxdg-shell.so; do
+    add_binary "$qt/plugins/$plugin"
+  done
+  for module in QML QtQml QtQml/Models QtQml/WorkerScript QtQuick QtQuick/Shapes \
+    Quickshell Quickshell/_Window Quickshell/Io Quickshell/I3 Quickshell/I3/_Ipc Quickshell/Wayland "$qt"/qml/Quickshell/Wayland/_*; do
+    module=${module#"$qt/qml/"}
+    for file in "$qt/qml/$module"/*; do
+      if [[ ! -f $file || $file == *.qmltypes ]]; then
+        continue
+      elif [[ $file == *.so ]]; then
+        add_binary "$file"
+      else
+        add_file "$file"
+      fi
+    done
+  done
+
+  if ! keyboard=$("$source/layouts" /etc/vconsole.conf); then
+    error "desktop-splash: cannot read keyboard layout from /etc/vconsole.conf"
+    return 1
+  fi
+  printf '%s\n' "$keyboard" | add_file - /usr/lib/desktop-splash/vconsole.conf 644
+  add_desktop_splash_dir /usr/share/X11/xkb
+  add_desktop_splash_dir /usr/share/X11/locale
+  add_desktop_splash_dir /usr/share/libinput
+  add_udev_rule 60-input-id.rules
+
+  add_module 'synaptics_usb?'
+  add_checked_modules \
+    '/drivers/(hid/(i2c-hid|intel-thc-hid)/|input/(mouse|rmi4)/|mfd/intel-lpss|dma/idma64|i2c/busses/i2c-(designware|i801|piix4|amd-mp2|qcom-geni)|pinctrl/intel/)'
+
+  if [[ -f $font ]]; then
+    add_file "$font"
+  else
+    warning "desktop-splash: $font (noto-fonts) is missing"
+  fi
+  if [[ -f $arrow ]]; then
+    add_file "$arrow"
+  else
+    warning "desktop-splash: $arrow (adwaita-cursors) is missing"
+  fi
+
+  if [[ -n ${DESKTOP_SPLASH_NO_KMS:-} ]]; then
+    add_file /dev/null /usr/lib/desktop-splash/no-kms 644
+  fi
+
+  for script in answer plymouth power-button session stop ui-launch; do
+    add_file "$source/$script" "/usr/lib/desktop-splash/$script" 755
+  done
+  add_symlink /usr/bin/plymouth /usr/lib/desktop-splash/plymouth
+  add_file "$source/sway.conf" /usr/lib/desktop-splash/sway.conf 644
+  for file in "$source"/*.qml; do
+    add_file "$file" "/usr/lib/desktop-splash/ui/${file##*/}" 644
+  done
+
+  add_runscript
+}
+
+add_desktop_splash_dir() {
+  local src=$1 real
+
+  [[ -d $src ]] || return 0
+  if [[ -z ${BUILDROOT:-} ]]; then
+    add_full_dir "$src"
+    return
+  fi
+  if [[ -L $src ]]; then
+    real=$(realpath -- "$src") || return
+    add_dir "${src%/*}" || return
+    add_symlink "$src" "$real" || return
+    src=$real
+  fi
+  add_dir "$src" || return
+  if ! command cp -a -- "$src/." "${BUILDROOT}${src}/"; then
+    error "desktop-splash: failed to copy '%s'" "$src"
+    false
+    return
+  fi
+}
+
+desktop_splash_icu_stub() {
+  local data soname tmp
+
+  data=$(ldd "$(type -P quickshell)" | awk '$1 ~ /^libicudata\.so\.[0-9]+$/ { print $3; exit }')
+  [[ $data == /* ]] || return 0
+  soname=${data##*/}
+  tmp=$(mktemp -d) || { warning "desktop-splash: no temp dir; image carries full ICU data"; return 0; }
+
+  if icupkg new "$tmp/empty.dat" &&
+    genccode -q -a gcc -e "icudt${soname##*.}" -d "$tmp" "$tmp/empty.dat" &&
+    gcc -shared -nostdlib -Wl,-soname,"$soname" -o "$tmp/$soname" "$tmp/empty_dat.S"; then
+    add_file "$tmp/$soname" "$data" 755
+  else
+    warning "desktop-splash: cannot build empty $soname; image carries full ICU data"
+  fi
+  rm -rf "$tmp"
+}
+
+help() {
+  cat <<HELPEOF
+This hook displays a Plymouth-free graphical boot splash and LUKS unlock prompt
+with progress bar when 'splash' is set on the kernel command line (and
+'plymouth.enable=0' is not). It is a clean no-op when 'splash' is absent.
+HELPEOF
+}

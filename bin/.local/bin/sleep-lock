@@ -1,0 +1,155 @@
+#!/bin/bash
+
+# Lock the desktop cleanly before systemd-logind suspends using a delay inhibitor.
+# Usage:
+#   sleep-lock --monitor     Run long-lived logind PrepareForSleep watcher (for systemd user service)
+#   sleep-lock               Request Quickshell lock and wait until secure (bounded by logind delay)
+
+set -euo pipefail
+
+SELF=$(readlink -f -- "$0")
+
+# ---- Monitor mode (holds delay inhibitor and waits for PrepareForSleep) ----
+consume_sleep_events() {
+  local line
+  while IFS= read -r line; do
+    if [[ $line == *"boolean true"* ]]; then
+      "$SELF" || true
+      return 0
+    fi
+  done
+}
+
+monitor_sleep_events() {
+  local monitor_fd monitor_pid status
+
+  coproc SLEEP_EVENTS {
+    exec dbus-monitor --system \
+      "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
+  }
+  monitor_fd=${SLEEP_EVENTS[0]}
+  monitor_pid=$SLEEP_EVENTS_PID
+
+  cleanup_monitor() {
+    kill "$monitor_pid" 2>/dev/null || true
+    wait "$monitor_pid" 2>/dev/null || true
+  }
+  trap cleanup_monitor EXIT
+
+  consume_sleep_events <&"$monitor_fd"
+  status=$?
+  cleanup_monitor
+  trap - EXIT
+  return "$status"
+}
+
+case "${1:-}" in
+  --monitor)
+    exec systemd-inhibit \
+      --what=sleep \
+      --mode=delay \
+      --who=Desktop \
+      --why="Lock screen before suspend" \
+      "$SELF" --inhibited
+    ;;
+  --inhibited)
+    monitor_sleep_events
+    exit $?
+    ;;
+  --consume)
+    consume_sleep_events
+    exit 0
+    ;;
+esac
+
+# ---- Lock-wait mode (runs while holding logind delay inhibitor) ----
+default_budget_ms=4500
+reserve_ms=500
+budget_cap_ms=14500
+lock_timeout_ms=1500
+status_timeout_ms=500
+poll_interval=0.1
+
+derive_budget_ms() {
+  local raw usec ms
+  raw=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager InhibitDelayMaxUSec 2>/dev/null || true)
+  usec=${raw#* }
+  if [[ $usec =~ ^[0-9]+$ ]] && (( usec > reserve_ms * 1000 )); then
+    ms=$(( usec / 1000 - reserve_ms ))
+    (( ms > budget_cap_ms )) && ms=$budget_cap_ms
+    printf '%s\n' "$ms"
+  else
+    printf '%s\n' "$default_budget_ms"
+  fi
+}
+
+budget_ms=$(derive_budget_ms)
+
+read_uptime_ms() {
+  local up
+  read -r up _ </proc/uptime
+  REPLY=$((10#${up/./} * 10))
+}
+
+read_uptime_ms
+deadline_ms=$((REPLY + budget_ms))
+
+remaining_ms() {
+  read_uptime_ms
+  echo $((deadline_ms - REPLY))
+}
+
+clamp_seconds() {
+  local limit=$1 remaining
+  remaining=$(remaining_ms)
+  (( remaining > 0 )) || return 1
+  (( limit < remaining )) || limit=$remaining
+  printf -v REPLY '%d.%03d' $((limit / 1000)) $((limit % 1000))
+}
+
+lock_ipc() {
+  clamp_seconds "$1" || return 1
+  shift
+  timeout --kill-after=0.1s "$REPLY" qs ipc call "$@"
+}
+
+request_lock() {
+  if command -v qs >/dev/null 2>&1; then
+    case $(lock_ipc "$lock_timeout_ms" lock lock 2>/dev/null || true) in
+      *missing-pam*)
+        echo "sleep-lock: no PAM config for Quickshell lock" >&2
+        ;;
+    esac
+  elif command -v hyprlock >/dev/null 2>&1; then
+    pidof hyprlock >/dev/null 2>&1 || setsid -f hyprlock </dev/null >/dev/null 2>&1
+  fi
+}
+
+lock_state() {
+  if command -v qs >/dev/null 2>&1; then
+    jq -r 'if .secure == true then "secure"
+           elif .requested == true then "locking"
+           else "idle" end' \
+      <<<"$(lock_ipc "$status_timeout_ms" lock status 2>/dev/null || true)" 2>/dev/null || echo "idle"
+  elif pidof hyprlock >/dev/null 2>&1; then
+    echo "secure"
+  else
+    echo "idle"
+  fi
+}
+
+request_lock
+
+while (( $(remaining_ms) > 0 )); do
+  case $(lock_state) in
+    secure) exit 0 ;;
+    locking) ;;
+    *) request_lock ;;
+  esac
+  sleep "$poll_interval"
+done
+
+echo "sleep-lock: timed out after ${budget_ms}ms waiting for secure lock" >&2
+notify-send -u critical "Lock Screen" "System suspended before lock screen was secured" 2>/dev/null || true
+exit 1

@@ -1,0 +1,22 @@
+#!/bin/bash
+
+# Print the currently active desktop theme name (or slug with --slug).
+# Usage: theme-current [--slug]
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/current"
+
+if [[ ${1:-} == "--slug" ]]; then
+  if [[ -r "$STATE_DIR/theme.slug" ]]; then
+    cat "$STATE_DIR/theme.slug"
+  elif [[ -r "$STATE_DIR/theme.name" ]]; then
+    tr '[:upper:]' '[:lower:]' <"$STATE_DIR/theme.name" | tr ' _' '--'
+  else
+    echo "tokyo-night"
+  fi
+else
+  if [[ -r "$STATE_DIR/theme.name" ]]; then
+    cat "$STATE_DIR/theme.name"
+  else
+    echo "Tokyo Night"
+  fi
+fi

@@ -1,0 +1,53 @@
+#!/bin/bash
+
+# Launch or stop the animated ASCII screensaver across all monitors.
+# Usage:
+#   screensaver                 # Auto-cycle all effects
+#   screensaver --effect beams  # Play a specific effect (beams|decrypt|rain|waves|slide|print)
+#   screensaver --stop          # Stop any running screensaver
+
+set -euo pipefail
+
+SCREENSAVER_QML="${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/screensaver/shell.qml"
+QS_MALLOC_CONF="narenas:2,tcache_max:4096,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,thp:never"
+EFFECT="auto"
+
+while (( $# > 0 )); do
+  case "$1" in
+    --stop)
+      pkill -f '[q]uickshell/screensaver/shell\.qml' 2>/dev/null || true
+      exit 0
+      ;;
+    --effect)
+      EFFECT="${2:-auto}"
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage: screensaver [--effect beams|decrypt|rain|waves|slide|print|auto] [--stop]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+command -v qs >/dev/null 2>&1 || exit 0
+[[ -f $SCREENSAVER_QML ]] || exit 0
+
+# Never cover an already locked screen.
+if [[ $(qs ipc call lock isLocked 2>/dev/null | tr -d '[:space:]"') == "true" ]]; then
+  exit 0
+fi
+
+# Avoid duplicate instances.
+if pgrep -f '[q]uickshell/screensaver/shell\.qml' >/dev/null 2>&1; then
+  exit 0
+fi
+
+exec env \
+  QT_QUICK_BACKEND=software \
+  MALLOC_CONF="$QS_MALLOC_CONF" \
+  DESKTOP_SCREENSAVER_EFFECT="$EFFECT" \
+  qs -p "$SCREENSAVER_QML"

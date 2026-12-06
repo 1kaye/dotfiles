@@ -1,0 +1,83 @@
+#!/bin/bash
+
+# Open a captive portal sign-in window, pausing any Tailscale exit node until online.
+# Usage: network-captive-portal <url>
+
+set -euo pipefail
+
+url=${1:?Usage: network-captive-portal <url>}
+tailscale_socket=/var/run/tailscale/tailscaled.sock
+lock=${XDG_RUNTIME_DIR:-/run/user/$UID}/desktop-network-captive-portal.lock
+paused_exit_node=0
+
+exit_node_active() {
+  command -v tailscale >/dev/null 2>&1 && tailscale status --json 2>/dev/null | jq -e '.ExitNodeStatus != null' >/dev/null
+}
+
+set_exit_node_enabled() {
+  curl -fsS --unix-socket "$tailscale_socket" -X POST \
+    "http://local-tailscaled.sock/localapi/v0/set-use-exit-node-enabled?enabled=$1" >/dev/null
+}
+
+restore_exit_node() {
+  if (( paused_exit_node )); then
+    paused_exit_node=0
+    if set_exit_node_enabled true; then
+      notify-send -u low "Tailscale" "Exit node restored" 9>&- 2>/dev/null || true
+    else
+      notify-send -u critical "Tailscale" "Failed to restore exit node — re-enable manually" 9>&- 2>/dev/null || true
+    fi
+  fi
+}
+
+launcher=0
+
+open_portal_window() {
+  if command -v brave-origin >/dev/null 2>&1; then
+    brave-origin --app="$url" 9>&- >/dev/null 2>&1 &
+  else
+    xdg-open "$url" 9>&- >/dev/null 2>&1 &
+  fi
+  launcher=$!
+}
+
+portal_window_failed() {
+  if (( launcher )) && ! kill -0 "$launcher" 2>/dev/null; then
+    local status=0
+    wait "$launcher" || status=$?
+    launcher=0
+    (( status != 0 ))
+  else
+    false
+  fi
+}
+
+wait_until_online() {
+  local fast_until=$(( SECONDS + 300 ))
+
+  until [[ $(LC_ALL=C timeout 5 nmcli networking connectivity check 2>/dev/null) == "full" ]]; do
+    if portal_window_failed; then
+      exit 1
+    fi
+    if (( SECONDS < fast_until )); then
+      sleep 2
+    else
+      sleep 15
+    fi
+  done
+}
+
+exec 9>"$lock"
+if flock -n 9; then
+  trap restore_exit_node EXIT
+
+  if exit_node_active && set_exit_node_enabled false; then
+    paused_exit_node=1
+    notify-send -u low "Tailscale" "Exit node paused for captive portal sign-in" 9>&- 2>/dev/null || true
+  fi
+
+  open_portal_window
+  wait_until_online
+else
+  open_portal_window
+fi

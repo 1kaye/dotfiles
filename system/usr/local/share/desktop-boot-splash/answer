@@ -1,0 +1,43 @@
+#!/usr/bin/ash
+# Runs one unlock attempt with the password on stdin and writes its exit status
+# back to /run/desktop-splash/result. Detached in a background subshell so an
+# unlock in progress completes even if the splash UI exits or switches GPUs.
+
+run=/run/desktop-splash
+id=$1
+shift
+
+# Strip a trailing '>/dev/null' token (from Arch's encrypt hook CSQUIET) and
+# redirect stdout to /dev/null cleanly instead of passing it as an argument.
+quiet_out=0
+argc=$#
+i=0
+while [ "$i" -lt "$argc" ]; do
+  arg=$1
+  shift
+  if [ "$arg" = ">/dev/null" ]; then
+    quiet_out=1
+  else
+    set -- "$@" "$arg"
+  fi
+  i=$((i + 1))
+done
+
+exec 3<&0
+(
+  exec 3<&-
+  if [ "$quiet_out" = 1 ]; then
+    "$@" >/dev/null
+  else
+    "$@"
+  fi
+  status=$?
+  printf '.%s %s\n' "$id" "$status" >"$run/result"
+  exit "$status"
+) <&3 &
+attempt=$!
+exec 3<&-
+
+echo "$id $attempt" >"$run/answering"
+
+wait "$attempt"

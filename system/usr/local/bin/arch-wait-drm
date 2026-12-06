@@ -1,0 +1,36 @@
+#!/bin/bash
+# Wait for the real DRM driver to settle before the login manager starts the
+# compositor, and clear leftover early-boot console text on tty1 so switching
+# or tearing down VT1 never flashes stale text. Bounded and always exits 0.
+
+shopt -s nullglob
+
+# Clear any initramfs / LUKS prompt text left in tty1's buffer and hide cursor.
+if [[ -w /dev/tty1 ]]; then
+  printf '\033[?25l\033[2J\033[H' >/dev/tty1 2>/dev/null || true
+fi
+
+SIMPLEFB_DIR=/sys/bus/platform/drivers/simple-framebuffer
+DRI_DIR=/dev/dri
+
+# If simpledrm still holds the framebuffer, wait for the native driver to unbind it.
+for fb in "$SIMPLEFB_DIR"/simple-framebuffer.*; do
+  udevadm wait --timeout=5 --removed "$fb" || true
+done
+
+# Wait for a DRM card to exist...
+cards=("$DRI_DIR"/card[0-9]*)
+if ((${#cards[@]} == 0)); then
+  for _ in $(seq 1 50); do
+    cards=("$DRI_DIR"/card[0-9]*)
+    ((${#cards[@]} > 0)) && break
+    sleep 0.2
+  done
+fi
+
+# ...and to finish udev initialization.
+if ((${#cards[@]} > 0)); then
+  udevadm wait --timeout=10 --initialized=true "${cards[@]}" || true
+fi
+
+exit 0

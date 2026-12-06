@@ -1,0 +1,22 @@
+#!/bin/bash
+
+# Toggle transparency for the currently focused window between opaque (1 1) and translucent (0.985 0.96).
+
+set -euo pipefail
+
+addr=$(hyprctl activewindow -j | jq -r '.address // empty')
+[[ -n $addr ]] || exit 0
+
+window="address:$addr"
+opacity=$(hyprctl getprop "$window" opacity 2>/dev/null || echo "")
+inactive_opacity=$(hyprctl getprop "$window" opacity_inactive 2>/dev/null || echo "")
+
+if [[ $opacity =~ ^1(\.0+)?$ && $inactive_opacity =~ ^1(\.0+)?$ ]]; then
+  hyprctl dispatch "hl.dsp.window.tag({ window = \"$window\", tag = \"+transparent\" })" >/dev/null 2>&1 \
+    || hyprctl dispatch tagwindow +transparent "$window" >/dev/null
+  hyprctl dispatch "hl.dsp.window.set_prop({ window = \"$window\", prop = \"opaque\", value = \"false\" })" >/dev/null 2>&1 \
+    || hyprctl dispatch setprop "$window" opaque false >/dev/null
+else
+  hyprctl dispatch "hl.dsp.window.set_prop({ window = \"$window\", prop = \"opaque\", value = \"toggle\" })" >/dev/null 2>&1 \
+    || hyprctl dispatch setprop "$window" opaque toggle >/dev/null
+fi

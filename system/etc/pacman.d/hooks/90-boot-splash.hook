@@ -1,0 +1,15 @@
+[Trigger]
+Operation = Upgrade
+Type = Path
+Target = usr/bin/sway
+Target = usr/bin/seatd
+Target = usr/bin/seatd-launch
+Target = usr/bin/quickshell
+Target = usr/lib/libwlroots-0.20.so*
+Target = usr/lib/libQt6Core.so*
+Target = usr/lib/libQt6Qml.so*
+
+[Action]
+Description = Rebuilding initramfs images for updated boot splash components...
+When = PostTransaction
+Exec = /usr/bin/mkinitcpio -P

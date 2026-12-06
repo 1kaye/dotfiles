@@ -1,0 +1,790 @@
+#!/bin/bash
+
+# Display Hyprland keybindings defined in your configuration using an interactive search menu.
+# Supports:
+#   --records                  Output TSV: <display>\t<dispatcher>\t<arg>
+#   --print | -p               Output formatted display lines
+#   --dispatch <disp> <arg>    Execute the selected binding
+#   (no args)                  Open Quickshell keybindings menu or wofi fallback
+
+# `hyprctl binds` cannot report what a Lua bind runs: Hyprland 0.56 reports it as
+# dispatcher __lua, 0.57 as HL.Dispatcher(<name>) or function: 0x... with a
+# display-only registry ID. Keep a lightweight source-derived cache so the menu can
+# still show and dispatch those bindings.
+declare -A LUA_BIND_KEY_MAP
+declare -A LUA_BIND_DISPATCHER_MAP
+declare -A LUA_BIND_ARG_MAP
+
+# The leading layout and variant, which Hyprland resolves bindings against.
+# Only names XKB could know pass, since they end up on a command line.
+leading_keyboard() {
+  local option raw value
+  for option in kb_layout kb_variant; do
+    raw=$(hyprctl -j getoption "input:$option" 2>/dev/null)
+    value=""
+    if [[ $raw =~ \"str\"[[:space:]]*:[[:space:]]*\"([^\"]*)\" ]]; then
+      value=${BASH_REMATCH[1]}
+    fi
+    value=${value%%,*}
+    [[ $value =~ ^[A-Za-z0-9_-]*$ ]] || value=""
+    printf '%s\n' "$value"
+  done
+}
+
+# Hyprland reports XKB keycodes for code: bindings. Resolve them to symbols
+# via the compiled keymap, with a static fallback for common keys so the menu
+# remains readable if xkbcli is missing or cannot resolve a symbol.
+parse_keycodes() {
+  local layout variant has_xkbcli=0
+  { read -r layout; read -r variant; } < <(leading_keyboard)
+  command -v xkbcli >/dev/null 2>&1 && has_xkbcli=1
+
+  awk -v layout="$layout" -v variant="$variant" -v has_xkbcli="$has_xkbcli" '
+    BEGIN {
+      split("10=1 11=2 12=3 13=4 14=5 15=6 16=7 17=8 18=9 19=0 20=MINUS 21=EQUAL 49=~ 59=COMMA 60=PERIOD 61=SLASH", fallbacks, " ")
+      for (i in fallbacks) {
+        separator = index(fallbacks[i], "=")
+        keycode_symbol[substr(fallbacks[i], 1, separator - 1)] = substr(fallbacks[i], separator + 1)
+      }
+
+      if (has_xkbcli == 1) {
+        keymap_cmd = "xkbcli compile-keymap"
+        if (layout != "") keymap_cmd = keymap_cmd " --layout " layout
+        if (layout != "" && variant != "") keymap_cmd = keymap_cmd " --variant " variant
+        keymap_cmd = keymap_cmd " </dev/null 2>/dev/null"
+        section = ""
+        open_key = ""
+        while ((keymap_cmd | getline line) > 0) {
+          if (line ~ /xkb_keycodes/) { section = "codes"; continue }
+          if (line ~ /xkb_symbols/)  { section = "syms";  continue }
+          if (section == "codes" && match(line, /<([A-Za-z0-9_]+)>\s*=\s*([0-9]+)\s*;/, m)) code_by_name[m[1]] = m[2]
+
+          if (section == "syms") {
+            if (match(line, /key\s*<([A-Za-z0-9_]+)>\s*\{\s*\[\s*([^, \]]+)/, m)) {
+              sym_by_name[m[1]] = m[2]
+              open_key = ""
+            } else if (match(line, /key\s*<([A-Za-z0-9_]+)>\s*\{/, m)) {
+              open_key = m[1]
+            } else if (open_key != "" && match(line, /symbols\[[^\]]*\]\s*=\s*\[\s*([^, \]]+)/, m)) {
+              sym_by_name[open_key] = m[1]
+              open_key = ""
+            }
+          }
+        }
+        close(keymap_cmd)
+
+        for (name in code_by_name) {
+          code = code_by_name[name]
+          symbol = sym_by_name[name]
+          if (code != "" && symbol != "" && symbol != "NoSymbol") keycode_symbol[code] = toupper(symbol)
+        }
+      }
+
+      split("GRAVE=~ DEAD_GRAVE=~ ASCIICIRCUM=^ DEAD_CIRCUMFLEX=^ ONEHALF=½ SECTION=§ TWOSUPERIOR=² MASCULINE=º BAR=| PLUS=+ ASTERISK=* PARENRIGHT=) DEAD_ACUTE=´ EXCLAMDOWN=¡ GUILLEMOTLEFT=« SSHARP=ß IGRAVE=Ì UDIAERESIS=Ü OACUTE=Ó EXCLAM=!", printed_symbols, " ")
+      for (i in printed_symbols) {
+        separator = index(printed_symbols[i], "=")
+        printed[substr(printed_symbols[i], 1, separator - 1)] = substr(printed_symbols[i], separator + 1)
+      }
+      for (code in keycode_symbol) {
+        if (keycode_symbol[code] in printed) keycode_symbol[code] = printed[keycode_symbol[code]]
+      }
+
+      mouse_symbol["272"] = "LEFT MOUSE BUTTON"
+      mouse_symbol["273"] = "RIGHT MOUSE BUTTON"
+      mouse_symbol["274"] = "MIDDLE MOUSE BUTTON"
+    }
+    {
+      if (match($0, /code:([0-9]+)/, match_parts)) {
+        code = match_parts[1]
+        symbol = keycode_symbol[code]
+        if (symbol == "") symbol = "code:" code
+        sub("code:" code, symbol)
+      } else if (match($0, /mouse:([0-9]+)/, match_parts)) {
+        code = match_parts[1]
+        symbol = mouse_symbol[code]
+        if (symbol == "") symbol = "mouse:" code
+        sub("mouse:" code, symbol)
+      }
+
+      print
+    }
+  '
+}
+
+# Supplement `hyprctl binds` for Lua-only binds that Hyprland reports with opaque
+# dispatchers and without their original key for code: binds.
+build_lua_bind_cache() {
+  local modmask description key dispatcher arg cache_key
+
+  command -v lua >/dev/null 2>&1 || return 0
+
+  while IFS=$'\t' read -r modmask description key dispatcher arg; do
+    [[ -z $modmask || -z $description || -z $key ]] && continue
+
+    LUA_BIND_KEY_MAP["$modmask,$description"]="$key"
+    cache_key="$modmask,$description,$key"
+    LUA_BIND_DISPATCHER_MAP["$cache_key"]="$dispatcher"
+    LUA_BIND_ARG_MAP["$cache_key"]="$arg"
+  done < <(
+    # Time-boxed scan; -E keeps LUA_INIT and LUA_PATH from the environment out.
+    timeout 10 lua -E - <<'LUA'
+local home = os.getenv("HOME") or ""
+local hypr_dir = home .. "/.config/hypr"
+package.path = hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
+
+local modifiers = { SHIFT = 1, CTRL = 4, CONTROL = 4, ALT = 8, SUPER = 64 }
+
+local function split_keys(keys)
+  local modmask = 0
+  local key = ""
+
+  for part in string.gmatch(tostring(keys or ""), "[^+]+") do
+    local value = part:gsub("^%s+", ""):gsub("%s+$", "")
+    local modifier = modifiers[string.upper(value)]
+
+    if modifier then
+      modmask = modmask + modifier
+    else
+      key = value
+    end
+  end
+
+  return modmask, key
+end
+
+local function lua_literal(value)
+  local value_type = type(value)
+
+  if value_type == "string" then
+    return string.format("%q", value)
+  elseif value_type == "number" or value_type == "boolean" then
+    return tostring(value)
+  elseif value_type == "table" then
+    local parts = {}
+    local keys = {}
+    local array_length = #value
+
+    for index = 1, array_length do
+      parts[#parts + 1] = lua_literal(value[index])
+    end
+
+    for key in pairs(value) do
+      if not (type(key) == "number" and key >= 1 and key <= array_length and math.floor(key) == key) then
+        keys[#keys + 1] = key
+      end
+    end
+
+    table.sort(keys, function(left, right)
+      return tostring(left) < tostring(right)
+    end)
+
+    for _, key in ipairs(keys) do
+      local key_prefix
+      if type(key) == "string" and key:match("^[%a_][%w_]*$") then
+        key_prefix = key .. " = "
+      else
+        key_prefix = "[" .. lua_literal(key) .. "] = "
+      end
+
+      parts[#parts + 1] = key_prefix .. lua_literal(value[key])
+    end
+
+    return "{ " .. table.concat(parts, ", ") .. " }"
+  else
+    return "nil"
+  end
+end
+
+local function call_expression(path, ...)
+  local args = {}
+
+  for index = 1, select("#", ...) do
+    args[index] = lua_literal(select(index, ...))
+  end
+
+  return path .. "(" .. table.concat(args, ", ") .. ")"
+end
+
+local function make_dispatcher(kind, arg, expr)
+  return {
+    __hypr_dispatcher = true,
+    kind = kind or "",
+    arg = arg or "",
+    expr = expr or "",
+  }
+end
+
+local function dsp_proxy(path)
+  return setmetatable({ path = path }, {
+    __index = function(self, key)
+      return dsp_proxy(self.path .. "." .. tostring(key))
+    end,
+    __call = function(self, ...)
+      local first_arg = ...
+      local expr = call_expression(self.path, ...)
+
+      if (self.path == "hl.dsp.exec_cmd" or self.path == "hl.dsp.exec_raw") and type(first_arg) == "string" then
+        return make_dispatcher("exec", first_arg, expr)
+      end
+
+      return make_dispatcher("lua", expr, expr)
+    end,
+  })
+end
+
+-- Stand-in for every Hyprland value the config reads while we only want its
+-- binds. Comparisons, arithmetic, indexing, and concatenation degrade to
+-- harmless values instead of raising and aborting the scan.
+local noop
+noop = setmetatable({}, {
+  __index = function(_, key)
+    if type(key) == "number" and key ~= 1 and key ~= 0 then
+      return nil
+    end
+
+    return noop
+  end,
+  __call = function()
+    return noop
+  end,
+  __len = function()
+    return 0
+  end,
+  __lt = function()
+    return false
+  end,
+  __le = function()
+    return false
+  end,
+  __unm = function()
+    return 0
+  end,
+  __add = function()
+    return 0
+  end,
+  __sub = function()
+    return 0
+  end,
+  __mul = function()
+    return 0
+  end,
+  __div = function()
+    return 0
+  end,
+  __mod = function()
+    return 0
+  end,
+  __idiv = function()
+    return 0
+  end,
+  __pow = function()
+    return 0
+  end,
+  __concat = function(left, right)
+    if rawequal(left, noop) then
+      return tostring(right)
+    end
+
+    return tostring(left)
+  end,
+  __tostring = function()
+    return ""
+  end,
+})
+
+local raw_ipairs = ipairs
+function ipairs(list)
+  if rawequal(list, noop) then
+    return function() end, list, 0
+  end
+
+  return raw_ipairs(list)
+end
+
+local function lookup_closure_meta(fn, opts)
+  if type(opts) == "table" then
+    if type(opts.command) == "string" and opts.command ~= "" then
+      return "exec", opts.command
+    elseif type(opts.cmd) == "string" and opts.cmd ~= "" then
+      return "exec", opts.cmd
+    elseif type(opts.expr) == "string" and opts.expr ~= "" then
+      return "lua", opts.expr
+    elseif type(opts.expression) == "string" and opts.expression ~= "" then
+      return "lua", opts.expression
+    end
+  end
+
+  local containers = { _G, _G.desktop, _G.hypr, _G.bindings, _G.o }
+  for _, container in ipairs(containers) do
+    if type(container) == "table" then
+      local cmds = rawget(container, "bind_commands")
+      if type(cmds) == "table" and type(cmds[fn]) == "string" and cmds[fn] ~= "" then
+        return "exec", cmds[fn]
+      end
+      local exprs = rawget(container, "bind_expressions")
+      if type(exprs) == "table" and type(exprs[fn]) == "string" and exprs[fn] ~= "" then
+        return "lua", exprs[fn]
+      end
+    end
+  end
+
+  return "", ""
+end
+
+local function record_bind(keys, bind_dispatcher, opts)
+  opts = opts or {}
+  local desc = opts.description or opts.desc or ""
+  if desc == "" then
+    return
+  end
+
+  local modmask, key = split_keys(keys)
+  local kind = ""
+  local arg = ""
+
+  if type(bind_dispatcher) == "table" and bind_dispatcher.__hypr_dispatcher then
+    kind = bind_dispatcher.kind or ""
+    arg = bind_dispatcher.arg or bind_dispatcher.expr or ""
+  elseif type(bind_dispatcher) == "string" and bind_dispatcher ~= "" then
+    kind = "exec"
+    arg = bind_dispatcher
+  elseif type(bind_dispatcher) == "function" then
+    kind, arg = lookup_closure_meta(bind_dispatcher, opts)
+  end
+
+  print(table.concat({ tostring(modmask), desc, key, kind, arg }, "\t"))
+end
+
+hl = setmetatable({
+  dsp = dsp_proxy("hl.dsp"),
+  bind = function(keys, bind_dispatcher, opts)
+    record_bind(keys, bind_dispatcher, opts)
+    return noop
+  end,
+  get_config = function()
+    return nil
+  end,
+}, {
+  __index = function()
+    return noop
+  end,
+})
+
+local config = hypr_dir .. "/hyprland.lua"
+local file = io.open(config, "r")
+
+if file then
+  file:close()
+  debug.sethook(function()
+    error("instruction limit exceeded")
+  end, "", 50000000)
+  local ok, err = pcall(dofile, config)
+  debug.sethook()
+  if not ok and os.getenv("DEBUG") == "1" then
+    io.stderr:write("[DEBUG] lua bind scan failed: " .. tostring(err) .. "\n")
+  end
+end
+LUA
+  )
+}
+
+declare -A MODMASK_TEXT=(
+  [0]=""
+  [1]="SHIFT"
+  [4]="CTRL"
+  [5]="SHIFT CTRL"
+  [8]="ALT"
+  [9]="SHIFT ALT"
+  [12]="CTRL ALT"
+  [13]="SHIFT CTRL ALT"
+  [64]="SUPER"
+  [65]="SUPER SHIFT"
+  [68]="SUPER CTRL"
+  [69]="SUPER SHIFT CTRL"
+  [72]="SUPER ALT"
+  [73]="SUPER SHIFT ALT"
+  [76]="SUPER CTRL ALT"
+  [77]="SUPER SHIFT CTRL ALT"
+)
+
+# Fetch dynamic keybindings from Hyprland using plain `hyprctl binds` (not -j,
+# which can emit invalid JSON on Hyprland 0.56+ Lua binds).
+dynamic_bindings() {
+  local modmask key keycode description dispatcher arg modifiers cache_key lua_bind
+
+  hyprctl binds | awk '
+    function emit() {
+      if (!seen) return
+      seen = 0
+      printf "%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n", f["modmask"], f["key"], f["keycode"], f["description"], f["dispatcher"], f["arg"]
+    }
+    /^bind/ { emit(); seen = 1; delete f; next }
+    seen && match($0, /^\t[a-z]+: /) { f[substr($0, 2, RLENGTH - 3)] = substr($0, RLENGTH + 1) }
+    END { emit() }
+  ' |
+    while IFS=$'\x1f' read -r modmask key keycode description dispatcher arg; do
+      # Lua binds report their full display key ("SUPER + code:20"); the
+      # modifiers are already carried separately in modmask.
+      key="${key##* + }"
+
+      if [[ -z $key && $keycode != "0" ]]; then
+        key="code:$keycode"
+      fi
+
+      if [[ -z $key && -n $description ]]; then
+        key="${LUA_BIND_KEY_MAP["$modmask,$description"]}"
+      fi
+
+      lua_bind=false
+      [[ $dispatcher == "__lua" || $dispatcher == HL.Dispatcher\(*\) || $dispatcher == "function: 0x"* ]] && lua_bind=true
+
+      # A Lua bind the source does not explain runs nothing, never its reported name.
+      if [[ $lua_bind == true ]]; then
+        cache_key="$modmask,$description,$key"
+        dispatcher="${LUA_BIND_DISPATCHER_MAP["$cache_key"]}"
+        arg="${LUA_BIND_ARG_MAP["$cache_key"]}"
+      fi
+
+      [[ -z $description && $lua_bind == true ]] && continue
+
+      # Hide duplicate Copilot key binding if present
+      [[ $key == "code:201" ]] && continue
+
+      case "$key" in
+        comma) key="COMMA" ;;
+        grave) key="~" ;;
+        period) key="PERIOD" ;;
+        minus) key="MINUS" ;;
+        equal) key="EQUAL" ;;
+        slash) key="SLASH" ;;
+      esac
+
+      modifiers=${MODMASK_TEXT[$modmask]-$modmask}
+      arg="${arg//~\/.local\/bin\//}"
+      arg="${arg//$HOME\/.local\/bin\//}"
+
+      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$modifiers" "$key" "$description" "$dispatcher" "$arg"
+    done
+}
+
+# Actions bound to a second chord meant as an interchangeable alternative.
+alternative_chord_actions() {
+  cat <<'ACTIONS'
+Close window
+Browser
+Calculator
+ACTIONS
+}
+
+# Parse and format keybindings: 35-col left-aligned chord + "→" + description,
+# merging designated alternative chords when they fit within 35 columns.
+parse_binding_records() {
+  awk -F $'\x1f' -v alternatives="$(alternative_chord_actions)" '
+BEGIN {
+    column = 35;
+
+    split(alternatives, named, "\n");
+    for (i in named) {
+        if (named[i] != "") shares_a_row[named[i]] = 1;
+    }
+}
+{
+    key_combo = $1 " + " $2;
+
+    gsub(/^[ \t]*\+?[ \t]*/, "", key_combo);
+    gsub(/[ \t]+$/, "", key_combo);
+
+    action = $3;
+    dispatcher = $4;
+    arg = $5;
+
+    if (action == "") {
+        for (i = 4; i <= NF; i++) {
+            action = action $i (i < NF ? "," : "");
+        }
+
+        sub(/,$/, "", action);
+        gsub(/(^|,)[[:space:]]*exec[[:space:]]*,?/, "", action);
+        gsub(/(^|[[:space:]])uwsm(-app| app)[[:space:]]+--[[:space:]]+/, "", action);
+        gsub(/^[ \t]+|[ \t]+$/, "", action);
+        gsub(/[ \t]+/, " ", key_combo);
+    }
+
+    if (action != "") {
+        action_key = action SUBSEP dispatcher SUBSEP arg;
+        together = "";
+
+        if (action in shares_a_row && dispatcher != "" && action_key in leads) {
+            together = chords[leads[action_key]] " / " key_combo;
+        }
+
+        if (together != "" && length(together) <= column) {
+            chords[leads[action_key]] = together;
+        } else {
+            entries++;
+            chords[entries] = key_combo;
+            actions[entries] = action;
+            dispatchers[entries] = dispatcher;
+            args[entries] = arg;
+            leads[action_key] = entries;
+        }
+    }
+}
+END {
+    for (entry = 1; entry <= entries; entry++) {
+        printf "%-*s → %s\t%s\t%s\n", column, chords[entry], actions[entry], dispatchers[entry], args[entry];
+    }
+}'
+}
+
+prioritize_entries() {
+  awk -F '\t' '
+  {
+    line = $1
+    sub(/ \/ [^→]*→/, " →", line)
+
+    prio = 50
+    if (match(line, /Keybindings/)) prio = 0
+    if (match(line, /App launcher|Launch apps/)) prio = 1
+    if (match(line, /Terminal/)) prio = 2
+    if (match(line, /Browser/) && !match(line, /Browser[[:space:]]*\(/)) prio = 3
+    if (match(line, /File manager/) && !match(line, /File manager \(cwd\)/)) prio = 4
+    if (match(line, /System menu|Power menu/)) prio = 5
+    if (match(line, /Toggle top bar|Toggle bar/)) prio = 6
+    if (match(line, /Full screen/)) prio = 8
+    if (match(line, /Full width|Maximize/)) prio = 9
+    if (match(line, /Close window/)) prio = 10
+    if (match(line, /Close all windows/)) prio = 11
+    if (match(line, /Lock system|Lock screen/)) prio = 12
+    if (match(line, /Toggle.*float/)) prio = 13
+    if (match(line, /Toggle.*split/)) prio = 14
+    if (match(line, /Pop window/)) prio = 15
+    if (match(line, /Universal/)) prio = 16
+    if (match(line, /Clipboard/)) prio = 17
+    if (match(line, /Audio panel|Audio controls/)) prio = 18
+    if (match(line, /Bluetooth panel|Bluetooth controls/)) prio = 19
+    if (match(line, /Network panel|Wifi controls/)) prio = 20
+    if (match(line, /Power panel|Display panel/)) prio = 21
+    if (match(line, /Color picker/)) prio = 22
+    if (match(line, /Screenshot/)) prio = 23
+    if (match(line, /Browser[[:space:]]*\(/)) prio = 27
+    if (match(line, /File manager \(cwd\)/)) prio = 28
+    if (match(line, /(Switch|Next|Former|Previous).*workspace|Workspace [0-9]/)) prio = 29
+    if (match(line, /Move window to workspace/)) prio = 30
+    if (match(line, /Move window silently to workspace/)) prio = 31
+    if (match(line, /Swap window/)) prio = 32
+    if (match(line, /Focus/)) prio = 33
+    if (match(line, /Move window$|Move window to/)) prio = 34
+    if (match(line, /Resize window/)) prio = 35
+    if (match(line, /Expand window/)) prio = 36
+    if (match(line, /Shrink window/)) prio = 37
+    if (match(line, /scratchpad|Scratchpad/)) prio = 38
+    if (match(line, /notification|DND/)) prio = 39
+    if (match(line, /Toggle window transparency/)) prio = 40
+    if (match(line, /Toggle.*gaps/)) prio = 41
+    if (match(line, /Toggle nightlight/)) prio = 42
+    if (match(line, /Toggle idle|Toggle locking/)) prio = 43
+    if (match(line, /group/)) prio = 94
+    if (match(line, /Scroll.*workspace/)) prio = 95
+    if (match(line, /Cycle/)) prio = 96
+    if (match(line, /Reveal active/)) prio = 97
+    if (match(line, /XF86/)) prio = 99
+
+    printf "%d\t%s\n", prio, $0
+  }' |
+  sort -k1,1n -k2,2 |
+  cut -f2-
+}
+
+dedupe_binding_records() {
+  awk '!seen[$0]++'
+}
+
+output_binding_records_uncached() {
+  local dynamic
+
+  build_lua_bind_cache
+  dynamic=$(dynamic_bindings)
+
+  [[ -n $dynamic ]] || return 1
+
+  printf '%s\n' "$dynamic" |
+    dedupe_binding_records |
+    parse_keycodes |
+    parse_binding_records |
+    prioritize_entries
+}
+
+keybindings_cache_key() {
+  local hash _ batch f
+
+  batch=$(hyprctl --batch "j/getoption input:kb_layout ; j/getoption input:kb_variant ; devices ; binds" 2>/dev/null || true)
+
+  read -r hash _ < <(
+    {
+      printf 'desktop-kb-v1\n'
+      shopt -s nullglob globstar
+      for f in "$HOME/.config/hypr"/**/*.lua; do
+        [[ -f $f && -r $f ]] || continue
+        printf 'lua:%s\n' "$f"
+        cat "$f"
+      done
+      if [[ -n $batch ]]; then
+        printf '%s\n' "$batch"
+      else
+        leading_keyboard
+        hyprctl devices 2>/dev/null | grep -F 'active keymap:'
+        hyprctl binds 2>/dev/null
+      fi
+    } | sha256sum
+  )
+  printf '%s\n' "$hash"
+}
+
+refresh_keybindings_cache() {
+  local cache_dir="$1"
+  local cache_file="$2"
+  local cache_name="$3"
+  local tmp_file
+
+  tmp_file=$(mktemp "$cache_dir/keybindings.XXXXXX") || return 1
+
+  if output_binding_records_uncached >"$tmp_file"; then
+    mv "$tmp_file" "$cache_file"
+    find "$cache_dir" -maxdepth 1 -type f -name 'keybindings-*.records' ! -name "$cache_name" -delete 2>/dev/null || true
+  else
+    rm -f "$tmp_file"
+    return 1
+  fi
+}
+
+output_binding_records() {
+  local cache_dir cache_file cache_name
+
+  cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/desktop"
+  cache_name="keybindings-$(keybindings_cache_key).records"
+  cache_file="$cache_dir/$cache_name"
+
+  if [[ -s $cache_file ]]; then
+    cat "$cache_file"
+  elif mkdir -p "$cache_dir" 2>/dev/null && refresh_keybindings_cache "$cache_dir" "$cache_file" "$cache_name"; then
+    cat "$cache_file"
+  else
+    output_binding_records_uncached
+  fi
+}
+
+output_keybindings() {
+  output_binding_records | cut -f1
+}
+
+trim() {
+  local value="$1"
+
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+
+  printf '%s\n' "$value"
+}
+
+lua_string() {
+  if command -v jq >/dev/null 2>&1; then
+    jq -Rnr --arg value "$1" '$value | @json'
+  else
+    local s="$1"
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    s=${s//$'\t'/\\t}
+    printf '"%s"\n' "$s"
+  fi
+}
+
+dispatch_lua_expression() {
+  local expression="$1"
+  local output status
+
+  output=$(hyprctl dispatch "$expression" 2>&1)
+  status=$?
+
+  if (( status == 0 )) && [[ -z $output || $output == "ok" ]]; then
+    [[ -n $output ]] && printf '%s\n' "$output"
+    return 0
+  fi
+
+  return 1
+}
+
+dispatch_exec_binding() {
+  local command="$1"
+
+  dispatch_lua_expression "hl.dsp.exec_cmd($(lua_string "$command"))" || hyprctl dispatch exec "$command"
+}
+
+dispatch_sendshortcut_binding() {
+  local arg="$1"
+  local mods key window rest
+
+  IFS=, read -r mods key window rest <<<"$arg"
+  mods=$(trim "$mods")
+  key=$(trim "$key")
+  window=$(trim "$window")
+
+  [[ -z $window ]] && window="activewindow"
+
+  if [[ -n $key ]] && dispatch_lua_expression "hl.dsp.send_key_state({ mods = $(lua_string "$mods"), key = $(lua_string "$key"), state = \"down\", window = $(lua_string "$window") })"; then
+    sleep 0.05
+    dispatch_lua_expression "hl.dsp.send_key_state({ mods = $(lua_string "$mods"), key = $(lua_string "$key"), state = \"up\", window = $(lua_string "$window") })"
+    return
+  fi
+
+  hyprctl dispatch sendshortcut "$arg"
+}
+
+dispatch_binding() {
+  local dispatcher="$1"
+  local arg="$2"
+
+  case "$dispatcher" in
+    exec)
+      [[ -n $arg ]] && dispatch_exec_binding "$arg"
+      ;;
+    sendshortcut)
+      [[ -n $arg ]] && dispatch_sendshortcut_binding "$arg"
+      ;;
+    lua)
+      [[ -n $arg ]] && hyprctl dispatch "$arg"
+      ;;
+    "") return 1 ;;
+    *)
+      if [[ -n $arg ]]; then
+        hyprctl dispatch "$dispatcher" "$arg"
+      else
+        hyprctl dispatch "$dispatcher"
+      fi
+      ;;
+  esac
+}
+
+if [[ ${1:-} == "--print" || ${1:-} == "-p" ]]; then
+  output_keybindings
+elif [[ ${1:-} == "--records" ]]; then
+  output_binding_records
+elif [[ ${1:-} == "--dispatch" ]]; then
+  dispatch_binding "${2:-}" "${3:-}"
+elif command -v qs >/dev/null 2>&1 && qs ipc call menu toggle keybindings >/dev/null 2>&1; then
+  :
+else
+  records=$(output_binding_records)
+  selection=$(cut -f1 <<<"$records" |
+    wofi --dmenu --prompt 'Keybindings' --width 800 --height 500)
+
+  if [[ -n $selection ]]; then
+    record=$(awk -F '\t' -v selection="$selection" '$1 == selection { print; exit }' <<<"$records")
+    dispatcher=$(cut -f2 <<<"$record")
+    arg=$(cut -f3- <<<"$record")
+
+    dispatch_binding "$dispatcher" "$arg"
+  fi
+fi

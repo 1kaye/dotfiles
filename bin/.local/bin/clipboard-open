@@ -1,0 +1,88 @@
+#!/bin/bash
+
+# Open a clipboard history entry (by --history-index <n>) or a direct URL/path/text value.
+# Usage: clipboard-open --history-index <index> | <value>
+
+history_path="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/clipboard-history.json"
+history_index=""
+direct_value=""
+
+if [[ ${1:-} == "--history-index" ]]; then
+  history_index="${2:-}"
+elif (( $# >= 1 )); then
+  direct_value="$1"
+else
+  echo "Usage: clipboard-open --history-index <index> | <value>" >&2
+  exit 1
+fi
+
+open_image() {
+  local path="$1"
+  [[ -r $path ]] || exit 1
+  if command -v satty >/dev/null 2>&1; then
+    exec setsid -f satty --filename "$path" --copy-command wl-copy </dev/null >/dev/null 2>&1
+  else
+    exec setsid -f xdg-open "$path" </dev/null >/dev/null 2>&1
+  fi
+}
+
+open_text() {
+  local text="$1" url="" open_dir="" open_file=""
+
+  if [[ -r $text && -e $text ]]; then
+    exec setsid -f xdg-open "$text" </dev/null >/dev/null 2>&1
+  fi
+
+  url=$(grep -Eom1 'https?://[^[:space:]"'\''<>]+' <<<"$text" || true)
+  if [[ -z $url && $text =~ ^[[:space:]]*([[:alnum:]][[:alnum:].-]+\.[[:alpha:]]{2,})(/[^[:space:]]*)?[[:space:]]*$ ]]; then
+    url="https://${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  fi
+
+  if [[ -n $url ]]; then
+    if command -v brave-origin >/dev/null 2>&1; then
+      exec setsid -f uwsm-app -- brave-origin "$url" </dev/null >/dev/null 2>&1
+    else
+      exec setsid -f xdg-open "$url" </dev/null >/dev/null 2>&1
+    fi
+  fi
+
+  open_dir="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/clipboard-open"
+  mkdir -p "$open_dir"
+  open_file=$(mktemp --tmpdir="$open_dir" clipboard.XXXXXX.txt) || exit 1
+  printf '%s' "$text" >"$open_file"
+  if [[ -n ${EDITOR:-} ]] && command -v hypr-launch-tui >/dev/null 2>&1; then
+    exec hypr-launch-tui "$EDITOR" "$open_file"
+  else
+    exec setsid -f xdg-open "$open_file" </dev/null >/dev/null 2>&1
+  fi
+}
+
+if [[ -n $direct_value ]]; then
+  if [[ -r $direct_value ]] && [[ $(file --brief --mime-type "$direct_value" 2>/dev/null || true) == image/* ]]; then
+    open_image "$direct_value"
+  else
+    open_text "$direct_value"
+  fi
+  exit 0
+fi
+
+[[ $history_index =~ ^[0-9]+$ && -r $history_path ]] || exit 1
+
+entry_data=$(jq -er --argjson index "$history_index" '
+  .[$index] |
+  if type != "object" then error("missing")
+  elif .type == "image" and (.path | type == "string") then "image\n" + .path + "x"
+  elif .type == "text" and (.text | type == "string") then "text\n" + .text + "x"
+  else error("unsupported")
+  end
+' "$history_path" 2>/dev/null) || exit 1
+
+entry_data=${entry_data%x}
+entry_type=${entry_data%%$'\n'*}
+entry_value=${entry_data#*$'\n'}
+
+case "$entry_type" in
+  image) open_image "$entry_value" ;;
+  text) open_text "$entry_value" ;;
+  *) exit 1 ;;
+esac

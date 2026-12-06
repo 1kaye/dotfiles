@@ -1,0 +1,18 @@
+#!/bin/bash
+# Packs asus-nb-wmi and the configured battery charge threshold into the
+# initramfs so the charge limit is enforced before the LUKS unlock prompt.
+
+build() {
+  add_module asus-nb-wmi
+  if [[ -f /etc/battery-charge-limit ]]; then
+    add_file /etc/battery-charge-limit /etc/battery-charge-limit 644
+  fi
+  add_runscript
+}
+
+help() {
+  cat <<HELPEOF
+This hook loads asus-nb-wmi early in initramfs and applies the battery charge
+end threshold from /etc/battery-charge-limit before the disk unlock prompt.
+HELPEOF
+}

@@ -1,0 +1,133 @@
+#!/bin/bash
+
+# Apply Hyprland monitor positions (and optionally a resized monitor's new mode,
+# scale, and transform) in a single atomic `hyprctl eval`, ALWAYS preserving every
+# monitor's active mode (@Hz), scale, and transform, then persisting all updated
+# monitor settings.
+
+usage() {
+  echo "Usage: hypr-monitor-layout NAME=XxY [NAME=XxY...]"
+  echo "       hypr-monitor-layout --resized NAME OLD_SIZE OLD_SCALE NEW_SIZE NEW_SCALE [MODE [TRANSFORM]]"
+}
+
+monitors_json=$(hyprctl monitors -j)
+resized_name=""
+resized_scale=""
+resized_mode=""
+resized_transform=""
+
+if [[ ${1:-} == "--resized" ]]; then
+  if (( $# < 6 || $# > 8 )) || [[ ! $3 =~ ^[0-9]+x[0-9]+$ || ! $5 =~ ^[0-9]+x[0-9]+$ ]] ||
+    [[ ! $4 =~ ^[0-9]+([.][0-9]+)?$ || ! $6 =~ ^[0-9]+([.][0-9]+)?$ ]] ||
+    [[ -n ${7:-} && ! $7 =~ ^[0-9]+x[0-9]+(@[0-9.]+)?$ ]] ||
+    [[ -n ${8:-} && ! $8 =~ ^[0-7]$ ]]; then
+    usage >&2
+    exit 1
+  fi
+  resized_mode="${7:-}"
+  resized_transform="${8:-}"
+  mapfile -t positions < <(jq -r --arg name "$2" \
+    --argjson ow "${3%x*}" --argjson oh "${3#*x}" --argjson os "$4" \
+    --argjson nw "${5%x*}" --argjson nh "${5#*x}" --argjson ns "$6" '
+    def logical($w; $h; $s; $t): [($w / $s | round), ($h / $s | round)] | if ($t % 2) == 1 then reverse else . end;
+    def overlaps($a; $b): $a.x < $b.x + $b.w and $b.x < $a.x + $a.w and $a.y < $b.y + $b.h and $b.y < $a.y + $a.h;
+    def piled: . as $r | any(range(0; length) as $i | range($i + 1; $r | length) as $j | overlaps($r[$i]; $r[$j]));
+    def unpile:
+      . as $r
+      | if ($r | piled | not) then $r else
+        [range(0; $r | length) as $i | $r[$i] as $a
+         | select($a.x != $a.ox or $a.y != $a.oy)
+         | ($a | .x = .ox | .y = .oy) as $back
+         | select(all($r[]; .name == $a.name or (overlaps($back; .) | not)))
+         | {i: $i, overlapping: any($r[]; .name != $a.name and overlaps($a; .))}]
+        | (map(select(.overlapping)) + map(select(.overlapping | not))) as $movable
+        | if ($movable | length) == 0 then $r else ($r | .[$movable[0].i] |= (.x = .ox | .y = .oy) | unpile) end
+      end;
+    (map(select(.name == $name))[0]) as $m
+    | if $m == null then empty else
+      logical($ow; $oh; $os; $m.transform // 0) as $old
+      | logical($nw; $nh; $ns; $m.transform // 0) as $new
+      | [.[] | select((.mirrorOf // "none") == "none")
+        | (if .name == $name then $new else logical(.width; .height; .scale; .transform // 0) end) as $size
+        | {name, ox: .x, oy: .y, w: $size[0], h: $size[1],
+           x: (if .name != $name and .x >= $m.x + $old[0] then .x + $new[0] - $old[0] else .x end),
+           y: (if .name != $name and .y >= $m.y + $old[1] then .y + $new[1] - $old[1] else .y end)}
+        | # Keep side-by-side neighbors vertically overlapping if the resized monitor shrank past them.
+          if .name != $name and (.x == $m.x + $new[0] or .x + .w == $m.x) and
+             .oy < $m.y + $old[1] and .oy + .h > $m.y and .y >= $m.y + $new[1] then
+            .y = ($m.y + $new[1] - .h)
+          elif .name != $name and (.y == $m.y + $new[1] or .y + .h == $m.y) and
+               .ox < $m.x + $old[0] and .ox + .w > $m.x and .x >= $m.x + $new[0] then
+            .x = ($m.x + $new[0] - .w)
+          else . end]
+      | unpile
+      | (map(.x = .ox | .y = .oy)) as $old
+      | if piled and ($old | piled | not) then $old else . end
+      | sort_by(if .name == $name then [1, 0]
+          elif .x > .ox or .y > .oy then [0, -(.ox + .oy)]
+          else [2, .ox + .oy] end)
+      | .[] | "\(.name)=\(.x)x\(.y)"
+    end' <<<"$monitors_json")
+  resized_name="$2"
+  resized_scale="$6"
+  set -- "${positions[@]}"
+fi
+
+if (( $# == 0 )); then
+  usage >&2
+  exit 1
+fi
+
+names=()
+positions=()
+modes=()
+scales=()
+transforms=()
+expr=""
+
+for arg in "$@"; do
+  # Only plain connector names may pass since they are written into Lua below.
+  if [[ ! $arg =~ ^([A-Za-z0-9._-]+)=(-?[0-9]+x-?[0-9]+)$ ]]; then
+    usage >&2
+    exit 1
+  fi
+  name="${BASH_REMATCH[1]}"
+  position="${BASH_REMATCH[2]}"
+
+  mon_line=$(jq -r --arg name "$name" '
+    .[] | select(.name == $name) |
+    "\(.width)x\(.height)@\(.refreshRate | tonumber | . * 100 | round / 100)\t\(.scale)\t\(.transform // 0)"
+  ' <<<"$monitors_json")
+
+  if [[ -z $mon_line ]]; then
+    echo "No such monitor: $name" >&2
+    exit 1
+  fi
+
+  IFS=$'\t' read -r cur_mode cur_scale cur_transform <<<"$mon_line"
+
+  m_mode="$cur_mode"
+  m_scale="$cur_scale"
+  m_transform="$cur_transform"
+  if [[ $name == "$resized_name" ]]; then
+    [[ -n $resized_mode ]] && m_mode="$resized_mode"
+    [[ -n $resized_scale ]] && m_scale="$resized_scale"
+    [[ -n $resized_transform ]] && m_transform="$resized_transform"
+  fi
+
+  names+=("$name")
+  positions+=("$position")
+  modes+=("$m_mode")
+  scales+=("$m_scale")
+  transforms+=("$m_transform")
+
+  # Always pass mode, position, scale, and transform to hl.monitor(): omitting
+  # any field in Hyprland Lua resets that field to defaults (preferred/auto/0).
+  expr+="hl.monitor({ output = \"$name\", mode = \"$m_mode\", position = \"$position\", scale = $m_scale, transform = $m_transform }) "
+done
+
+hyprctl eval "$expr" >/dev/null
+
+for i in "${!names[@]}"; do
+  hypr-monitor-persist "${names[i]}" "${scales[i]}" "${modes[i]}" "${positions[i]}" "${transforms[i]}"
+done

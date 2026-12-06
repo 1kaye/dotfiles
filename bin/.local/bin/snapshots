@@ -1,0 +1,35 @@
+#!/bin/bash
+
+# Manage root Btrfs Snapper snapshots (max 3, pre-upgrade snapshots on pacman -Syu).
+# Usage:
+#   snapshots [list|create [description]|cleanup|delete <number>]
+
+set -euo pipefail
+
+cmd="${1:-list}"
+shift || true
+
+case "$cmd" in
+  list|ls)
+    sudo snapper -c root list
+    ;;
+  create)
+    desc="${*:-Manual snapshot ($(date '+%Y-%m-%d %H:%M'))}"
+    sudo snapper -c root create --type single --cleanup-algorithm number --description "$desc"
+    sudo snapper -c root cleanup number
+    sudo snapper -c root list
+    ;;
+  cleanup)
+    sudo snapper -c root cleanup number
+    sudo snapper -c root list
+    ;;
+  delete|rm)
+    [[ $# -ge 1 ]] || { echo "Usage: snapshots delete <num> [num2 ...]" >&2; exit 2; }
+    sudo snapper -c root delete "$@"
+    sudo snapper -c root list
+    ;;
+  *)
+    echo "Usage: snapshots [list|create [description]|cleanup|delete <number>]" >&2
+    exit 2
+    ;;
+esac

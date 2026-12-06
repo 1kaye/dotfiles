@@ -1,0 +1,611 @@
+#!/usr/bin/python3
+"""Draw a centered custom logo on all active framebuffers during shutdown/reboot.
+
+Pure standard library (fcntl, mmap, struct, xml.etree.ElementTree).
+Best effort only: every failure path exits 0 and a hard alarm bounds runtime so
+this can never delay or block a shutdown or reboot.
+
+Zero-flash handoff sequence (paired with arch-shutdown-hold.service, which
+keeps greetd, user@.service, session-.scope, qs, and Hyprland alive until this
+script completes):
+  1. Open every /dev/fb* device, render the logo from kaye.svg (once per unique
+     geometry), and pre-write the pixels into each framebuffer's mmap BEFORE
+     touching any VT or DRM device (while Hyprland still shows ShutdownCover).
+  2. Prepare /dev/tty63 off-screen, set KD_GRAPHICS BEFORE VT_ACTIVATE(63),
+     then switch to VT63. Because VT63 is already in KD_GRAPHICS, fbcon never
+     paints console text, and logind revokes Hyprland's DRM master without
+     tearing down active CRTCs.
+  3. Poll DRM_IOCTL_SET_MASTER / DRM_IOCTL_DROP_MASTER on connected
+     /dev/dri/card* devices until logind finishes revoking DRM master.
+  4. Unblank and activate each already-painted framebuffer (fb0, fb1, ...) so
+     CRTCs transition straight to the pre-filled logo buffer.
+  5. Detach a tiny holder process keeping /dev/tty63 open in KD_GRAPHICS mode
+     until final poweroff/reset.
+
+Test hooks (never used by the service):
+  ARCH_SPLASH_FB_FILE=<path>  writes raw framebuffer bytes to a regular file
+  ARCH_SPLASH_GEOM=WxHxBPP    geometry for ARCH_SPLASH_FB_FILE
+  ARCH_SPLASH_SVG=<path>      override SVG path (default /usr/local/share/desktop-splash/kaye.svg)
+"""
+
+import errno
+import fcntl
+import mmap
+import os
+import re
+import signal
+import struct
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+SVG_DEFAULT_PATH = "/usr/local/share/desktop-splash/kaye-wordmark.svg"
+FALLBACK_SHAPES = (
+    ("M45 30 H61 V110 H45 Z", (0xEA, 0xEA, 0xEA)),
+    ("M101 30 L121 30 L90 70 L121 110 L101 110 L71 70 Z", (0xEA, 0xEA, 0xEA)),
+    ("M193 30 L209 30 L243 110 L225 110 L201 52 L177 110 L159 110 Z", (0xEA, 0xEA, 0xEA)),
+    ("M191 86 H211 V100 H191 Z", (0xEA, 0xEA, 0xEA)),
+    ("M279 30 L300 30 L319 54 L338 30 L359 30 L319 75 Z", (0xEA, 0xEA, 0xEA)),
+    ("M311 83 H327 V110 H311 Z", (0xEA, 0xEA, 0xEA)),
+    ("M399 30 H415 V110 H399 Z", (0xEA, 0xEA, 0xEA)),
+    ("M425 30 H475 V46 H425 Z", (0xEA, 0xEA, 0xEA)),
+    ("M425 62 H467 V78 H425 Z", (0xEA, 0xEA, 0xEA)),
+    ("M425 94 H475 V110 H425 Z", (0xEA, 0xEA, 0xEA)),
+)
+LOGO_HEIGHT_FRACTION = 0.09  # matches logoHeightFraction in ShutdownCover.qml
+SS = 4  # supersampling factor per axis for crisp anti-aliased diagonals
+
+FBIOGET_VSCREENINFO = 0x4600
+FBIOPUT_VSCREENINFO = 0x4601
+FBIOGET_FSCREENINFO = 0x4602
+FBIOPAN_DISPLAY = 0x4606
+FBIOBLANK = 0x4611
+FB_BLANK_UNBLANK = 0
+FB_BLANK_POWERDOWN = 4
+
+VT_ACTIVATE = 0x5606
+VT_WAITACTIVE = 0x5607
+KDSETMODE = 0x4B3A
+KD_GRAPHICS = 0x01
+
+DRM_IOCTL_SET_MASTER = 0x641E
+DRM_IOCTL_DROP_MASTER = 0x641F
+
+HANDOFF_VT = 63
+HOLD_SECONDS = 120
+
+
+# --------------------------------------------------------------------------
+# SVG loading, path parsing, and scanline rasterisation
+# --------------------------------------------------------------------------
+
+_TOKEN = re.compile(r"([MmLlHhVvCcSsZz])|(-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
+
+
+def parse_hex_color(value, default=(0xEA, 0xEA, 0xEA)):
+    if not value:
+        return default
+    s = value.strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
+    if len(s) == 6:
+        try:
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        except ValueError:
+            pass
+    return default
+
+
+def load_svg_shapes(svg_path):
+    """Return list of (path_d, (r, g, b)) from an SVG file, or FALLBACK_SHAPES."""
+    if not svg_path or not os.path.isfile(svg_path):
+        return list(FALLBACK_SHAPES)
+    try:
+        tree = ET.parse(svg_path)
+        root = tree.getroot()
+        shapes = []
+
+        def walk(elem, inherited_fill):
+            fill = elem.attrib.get("fill", inherited_fill)
+            tag = elem.tag.rsplit("}", 1)[-1]
+            if tag == "path":
+                d = elem.attrib.get("d", "").strip()
+                if d and (fill or "").lower() != "none":
+                    shapes.append((d, parse_hex_color(fill)))
+            for child in elem:
+                walk(child, fill)
+
+        walk(root, root.attrib.get("fill", "#eaeaea"))
+        return shapes if shapes else list(FALLBACK_SHAPES)
+    except Exception:
+        return list(FALLBACK_SHAPES)
+
+
+def parse_path(d, steps=14):
+    """Return a list of closed polygons [(x, y), ...] from an SVG path string."""
+    tokens = [(m.group(1), m.group(2)) for m in _TOKEN.finditer(d)]
+    pos = 0
+    polys, cur = [], []
+    x = y = sx = sy = 0.0
+    cmd = None
+    last_c2 = None
+
+    def num():
+        nonlocal pos
+        t = tokens[pos]
+        pos += 1
+        if t[1] is None:
+            raise ValueError("expected number")
+        return float(t[1])
+
+    def bezier(p0, p1, p2, p3):
+        pts = []
+        for i in range(1, steps + 1):
+            t = i / steps
+            u = 1 - t
+            pts.append((
+                u**3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t**3 * p3[0],
+                u**3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t**3 * p3[1],
+            ))
+        return pts
+
+    while pos < len(tokens):
+        if tokens[pos][0]:
+            cmd = tokens[pos][0]
+            pos += 1
+            if cmd in "Zz":
+                if cur:
+                    polys.append(cur)
+                cur = []
+                x, y = sx, sy
+                last_c2 = None
+                continue
+        rel = cmd.islower()
+        c = cmd.upper()
+        if c == "M":
+            nx, ny = num(), num()
+            if rel:
+                nx, ny = x + nx, y + ny
+            if cur:
+                polys.append(cur)
+            x, y = sx, sy = nx, ny
+            cur = [(x, y)]
+            cmd = "l" if rel else "L"
+            last_c2 = None
+        elif c == "L":
+            nx, ny = num(), num()
+            if rel:
+                nx, ny = x + nx, y + ny
+            x, y = nx, ny
+            cur.append((x, y))
+            last_c2 = None
+        elif c == "H":
+            nx = num()
+            x = x + nx if rel else nx
+            cur.append((x, y))
+            last_c2 = None
+        elif c == "V":
+            ny = num()
+            y = y + ny if rel else ny
+            cur.append((x, y))
+            last_c2 = None
+        elif c == "C":
+            v = [num() for _ in range(6)]
+            if rel:
+                v = [v[i] + (x if i % 2 == 0 else y) for i in range(6)]
+            cur.extend(bezier((x, y), (v[0], v[1]), (v[2], v[3]), (v[4], v[5])))
+            last_c2 = (v[2], v[3])
+            x, y = v[4], v[5]
+        elif c == "S":
+            v = [num() for _ in range(4)]
+            if rel:
+                v = [v[i] + (x if i % 2 == 0 else y) for i in range(4)]
+            c1 = (2 * x - last_c2[0], 2 * y - last_c2[1]) if last_c2 else (x, y)
+            cur.extend(bezier((x, y), c1, (v[0], v[1]), (v[2], v[3])))
+            last_c2 = (v[0], v[1])
+            x, y = v[2], v[3]
+    if cur:
+        polys.append(cur)
+    return polys
+
+
+def rasterize(polys, width, height, scale, ox, oy):
+    """Even-odd fill; returns coverage list (0..SS*SS) of width*height pixels."""
+    cov = [0] * (width * height)
+    edges = []
+    for poly in polys:
+        n = len(poly)
+        for i in range(n):
+            x0, y0 = poly[i]
+            x1, y1 = poly[(i + 1) % n]
+            x0, y0 = x0 * scale + ox, y0 * scale + oy
+            x1, y1 = x1 * scale + ox, y1 * scale + oy
+            if y0 != y1:
+                edges.append((x0, y0, x1, y1) if y0 < y1 else (x1, y1, x0, y0))
+    for sy in range(height * SS):
+        yy = (sy + 0.5) / SS
+        xs = []
+        for x0, y0, x1, y1 in edges:
+            if y0 <= yy < y1:
+                xs.append(x0 + (yy - y0) * (x1 - x0) / (y1 - y0))
+        if len(xs) < 2:
+            continue
+        xs.sort()
+        row = (sy // SS) * width
+        for i in range(0, len(xs) - 1, 2):
+            a = max(0, int(xs[i] * SS + 0.5))
+            b = min(width * SS, int(xs[i + 1] * SS + 0.5))
+            for sx in range(a, b):
+                cov[row + sx // SS] += 1
+    return cov
+
+
+def render_shapes(shapes, screen_w, screen_h):
+    """Return (left, top, w, h, [(rgb, cov), ...]) centred on the screen."""
+    parsed = [(rgb, parse_path(d)) for d, rgb in shapes]
+    xs = [p[0] for _, polys in parsed for poly in polys for p in poly]
+    ys = [p[1] for _, polys in parsed for poly in polys for p in poly]
+    minx, maxx, miny, maxy = min(xs), max(xs), min(ys), max(ys)
+    target_h = max(16, round(screen_h * LOGO_HEIGHT_FRACTION))
+    scale = target_h / (maxy - miny)
+    w = int((maxx - minx) * scale) + 2
+    h = int((maxy - miny) * scale) + 2
+    ox = 1 - minx * scale
+    oy = 1 - miny * scale
+    layers = [(rgb, rasterize(polys, w, h, scale, ox, oy)) for rgb, polys in parsed]
+    left = (screen_w - w) // 2
+    top = (screen_h - h) // 2
+    return left, top, w, h, layers
+
+
+# --------------------------------------------------------------------------
+# Framebuffer output
+# --------------------------------------------------------------------------
+
+def pack_pixel(rgb, layout):
+    value = 0
+    for channel, (off, length) in zip(rgb, layout):
+        if length:
+            value |= (channel >> (8 - length)) << off
+    return value
+
+
+def build_frame(shapes, width, height, stride, bpp, layout):
+    """Render black + logo into an in-memory bytearray."""
+    bytespp = bpp // 8
+    if bytespp not in (2, 3, 4):
+        raise ValueError("unsupported bpp %d" % bpp)
+    buf = bytearray(stride * height)
+    left, top, w, h, layers = render_shapes(shapes, width, height)
+    full = SS * SS
+
+    for rgb, cov in layers:
+        cache = {}
+
+        def pix(level):
+            p = cache.get(level)
+            if p is None:
+                c = tuple(ch * level // full for ch in rgb)
+                p = pack_pixel(c, layout).to_bytes(bytespp, "little")
+                cache[level] = p
+            return p
+
+        for j in range(h):
+            y = top + j
+            if y < 0 or y >= height:
+                continue
+            row_start = y * stride + left * bytespp
+            for i in range(w):
+                level = cov[j * w + i]
+                if level:
+                    x = left + i
+                    if 0 <= x < width:
+                        off = row_start + i * bytespp
+                        buf[off:off + bytespp] = pix(level)
+    return buf
+
+
+def fb_info(fd):
+    """Return (width, height, stride, bpp, layout, var) from framebuffer ioctls."""
+    var = fcntl.ioctl(fd, FBIOGET_VSCREENINFO, bytes(160))
+    f = struct.unpack("=40I", var)
+    xres, yres, bpp = f[0], f[1], f[6]
+    layout = ((f[8], f[9]), (f[11], f[12]), (f[14], f[15]))
+    fix = fcntl.ioctl(fd, FBIOGET_FSCREENINFO, bytes(80))
+    stride = struct.unpack("16sLIIIIHHHI", fix[:52])[9]
+    if not stride:
+        stride = xres * bpp // 8
+    return xres, yres, stride, bpp, layout, var
+
+
+def write_fb_pixels(fd, size, frame):
+    """Write pre-rendered logo pixels into fb memory without changing display mode."""
+    try:
+        with mmap.mmap(
+            fd, size, mmap.MAP_SHARED, mmap.PROT_WRITE | mmap.PROT_READ
+        ) as mm:
+            mm[:len(frame)] = frame
+    except OSError:
+        os.pwrite(fd, frame, 0)
+
+
+def activate_fb(fd, var):
+    """Unblank and commit the already-painted internal framebuffer to its CRTC."""
+    try:
+        fcntl.ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK)
+    except OSError:
+        pass
+    try:
+        fcntl.ioctl(fd, FBIOPUT_VSCREENINFO, bytearray(var))
+    except OSError:
+        pass
+    try:
+        fcntl.ioctl(fd, FBIOPAN_DISPLAY, bytearray(var))
+    except OSError:
+        pass
+
+
+def blank_external_fb(fd):
+    """Keep external framebuffer pure black and power down its output."""
+    try:
+        fcntl.ioctl(fd, FBIOBLANK, FB_BLANK_POWERDOWN)
+    except OSError:
+        pass
+
+
+def is_internal_fb(fb_path):
+    """Return True if fb_path belongs to the internal laptop display (eDP/LVDS/DSI).
+
+    Checks the DRM PCI device behind /sys/class/graphics/fbN/device for any
+    eDP/LVDS/DSI connector; falls back to amdgpudrmfb/inteldrmfb or fb0.
+    """
+    fb_name = os.path.basename(fb_path)
+    sys_fb = os.path.join("/sys/class/graphics", fb_name)
+    try:
+        fb_dev = os.path.realpath(os.path.join(sys_fb, "device"))
+        drm_sysfs = "/sys/class/drm"
+        for entry in sorted(os.listdir(drm_sysfs)):
+            if "-" not in entry or not entry.startswith("card"):
+                continue
+            conn = entry.split("-", 1)[1]
+            if not re.match(r"^(eDP|LVDS|DSI)", conn, re.IGNORECASE):
+                continue
+            conn_dev = os.path.realpath(os.path.join(drm_sysfs, entry, "device"))
+            if conn_dev == fb_dev:
+                return True
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(sys_fb, "name"), "r") as f:
+            drv = f.read().strip().lower()
+        if "nvidia" in drv:
+            return False
+        if "amdgpu" in drv or "i915" in drv or "xe" in drv:
+            return True
+    except OSError:
+        pass
+    return fb_name == "fb0"
+
+
+# --------------------------------------------------------------------------
+# VT & DRM master handoff (KD_GRAPHICS BEFORE VT_ACTIVATE!)
+# --------------------------------------------------------------------------
+
+def take_vt_graphics(vt_num=HANDOFF_VT):
+    """Prepare a dedicated VT in KD_GRAPHICS mode BEFORE activating it.
+
+    Setting KD_GRAPHICS prior to VT_ACTIVATE guarantees fbcon never paints text
+    onto the screen while logind revokes the compositor's DRM master.
+    """
+    try:
+        tty = os.open("/dev/tty%d" % vt_num, os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return None
+    try:
+        # Clear tty63 off-screen while VT1 is still active, hide cursor, disable blanking.
+        try:
+            os.write(tty, b"\033[?25l\033[9;0]\033[2J\033[H")
+        except OSError:
+            pass
+        # CRITICAL: put tty63 into KD_GRAPHICS *before* VT_ACTIVATE so fbcon never runs.
+        try:
+            fcntl.ioctl(tty, KDSETMODE, KD_GRAPHICS)
+        except OSError:
+            pass
+        try:
+            fcntl.ioctl(tty, VT_ACTIVATE, vt_num)
+            fcntl.ioctl(tty, VT_WAITACTIVE, vt_num)
+        except OSError:
+            pass
+        return tty
+    except OSError:
+        try:
+            os.close(tty)
+        except OSError:
+            pass
+        return None
+
+
+def connected_drm_cards():
+    """Return /dev/dri/cardN paths with a connected output (or all /dev/dri/card*)."""
+    drm_sysfs = "/sys/class/drm"
+    cards = []
+    seen = set()
+    try:
+        for entry in sorted(os.listdir(drm_sysfs)):
+            if "-" not in entry or not entry.startswith("card"):
+                continue
+            status_path = os.path.join(drm_sysfs, entry, "status")
+            try:
+                with open(status_path, "r") as f:
+                    if f.read().strip() != "connected":
+                        continue
+            except OSError:
+                continue
+            card_name = entry.split("-", 1)[0]
+            card_path = os.path.join("/dev/dri", card_name)
+            if card_path not in seen and os.path.exists(card_path):
+                seen.add(card_path)
+                cards.append(card_path)
+    except OSError:
+        pass
+    if not cards:
+        try:
+            for name in sorted(os.listdir("/dev/dri")):
+                if re.fullmatch(r"card\d+", name):
+                    cards.append(os.path.join("/dev/dri", name))
+        except OSError:
+            pass
+    return cards
+
+
+def wait_drm_master_released(timeout=1.0):
+    """Wait until logind has dropped the active compositor's DRM master."""
+    deadline = time.monotonic() + timeout
+    for card in connected_drm_cards():
+        try:
+            fd = os.open(card, os.O_RDWR | os.O_CLOEXEC)
+        except OSError:
+            continue
+        try:
+            while True:
+                try:
+                    fcntl.ioctl(fd, DRM_IOCTL_SET_MASTER)
+                    break
+                except OSError as err:
+                    if err.errno not in (errno.EBUSY, errno.EINVAL, errno.EACCES, errno.EPERM):
+                        break
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.01)
+        finally:
+            try:
+                fcntl.ioctl(fd, DRM_IOCTL_DROP_MASTER)
+            except OSError:
+                pass
+            os.close(fd)
+
+
+def hold_open():
+    """Detach; keep inherited VT63 fd open so the VT stays allocated in graphics mode."""
+    if os.fork() != 0:
+        os._exit(0)
+    os.setsid()
+    signal.alarm(0)
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, signal.SIG_IGN)
+    devnull = os.open("/dev/null", os.O_RDWR)
+    for target in (0, 1, 2):
+        os.dup2(devnull, target)
+    deadline = time.monotonic() + HOLD_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(1)
+    os._exit(0)
+
+
+# --------------------------------------------------------------------------
+
+def main():
+    svg_path = os.environ.get("ARCH_SPLASH_SVG", SVG_DEFAULT_PATH)
+    shapes = load_svg_shapes(svg_path)
+
+    test_file = os.environ.get("ARCH_SPLASH_FB_FILE")
+    try:
+        if test_file:
+            w, h, bpp = (
+                int(v)
+                for v in os.environ.get("ARCH_SPLASH_GEOM", "1920x1080x32").split("x")
+            )
+            stride = w * bpp // 8
+            layout = ((16, 8), (8, 8), (0, 8))
+            frame = build_frame(shapes, w, h, stride, bpp, layout)
+            with open(test_file, "wb") as f:
+                f.write(frame)
+            return 0
+
+        # Bound total runtime so shutdown/reboot can never stall.
+        signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
+        signal.alarm(2)
+
+        fb_paths = sorted(
+            (f"/dev/{name}" for name in os.listdir("/dev") if re.fullmatch(r"fb\d+", name)),
+            key=lambda p: int(p[7:]),
+        )
+    except Exception:
+        return 0
+
+    # Identify which framebuffer(s) drive the internal laptop panel.
+    # Fallback to fb0 only if no framebuffer matches internal panel heuristics.
+    internal_fbs = {p for p in fb_paths if is_internal_fb(p)}
+    if not internal_fbs and fb_paths:
+        internal_fbs.add(fb_paths[0])
+
+    targets = []
+    frame_cache = {}
+    for path in fb_paths:
+        fd = None
+        try:
+            fd = os.open(path, os.O_RDWR)
+            width, height, stride, bpp, layout, var = fb_info(fd)
+            internal = path in internal_fbs
+            if internal:
+                key = (width, height, stride, bpp, layout)
+                frame = frame_cache.get(key)
+                if frame is None:
+                    frame = build_frame(shapes, width, height, stride, bpp, layout)
+                    frame_cache[key] = frame
+            else:
+                # External display: pure black #000000 (no logo).
+                frame = bytearray(stride * height)
+            # Step 1: Pre-fill fbdev backing memory BEFORE switching VT or mode,
+            # while Hyprland is still displaying ShutdownCover.qml.
+            write_fb_pixels(fd, stride * height, frame)
+            targets.append((fd, var, internal))
+        except Exception:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    if not targets:
+        return 0
+
+    try:
+        # Step 2: Switch to /dev/tty63 ALREADY in KD_GRAPHICS mode so fbcon
+        # never paints console text and logind revokes Hyprland's DRM master.
+        tty = take_vt_graphics(HANDOFF_VT)
+
+        # Step 3: Wait for logind to finish revoking Hyprland's DRM master
+        # while Hyprland is still alive (CRTCs remain lit on ShutdownCover).
+        wait_drm_master_released(timeout=1.0)
+
+        # Step 4: Activate internal fb with settled static KAYE wordmark;
+        # power down external fb(s) with FBIOBLANK(FB_BLANK_POWERDOWN).
+        for fd, var, internal in targets:
+            try:
+                if internal:
+                    activate_fb(fd, var)
+                else:
+                    blank_external_fb(fd)
+            except Exception:
+                pass
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+        # Step 5: Keep tty63 allocated in KD_GRAPHICS until final poweroff/reset.
+        if tty is not None:
+            hold_open()
+    except Exception:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BaseException:
+        sys.exit(0)

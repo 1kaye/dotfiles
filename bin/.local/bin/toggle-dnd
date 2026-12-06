@@ -1,0 +1,102 @@
+#!/bin/bash
+
+# Toggle Do Not Disturb mode via Quickshell notifications IPC (with dunstctl fallback).
+# Usage: toggle-dnd [toggle|on|off|--status]
+
+set -euo pipefail
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/desktop"
+state_file="$state_dir/dnd"
+
+qs_notifications_available() {
+  command -v qs >/dev/null 2>&1 && qs ipc call notifications isDnd >/dev/null 2>&1
+}
+
+qs_is_dnd() {
+  local val
+  val=$(qs ipc call notifications isDnd 2>/dev/null | tr -d '[:space:]"') || return 1
+  [[ $val == "on" || $val == "true" ]]
+}
+
+dunst_is_paused() {
+  command -v dunstctl >/dev/null 2>&1 && [[ $(dunstctl is-paused 2>/dev/null || echo "false") == "true" ]]
+}
+
+is_dnd() {
+  if qs_notifications_available; then
+    qs_is_dnd
+  else
+    dunst_is_paused
+  fi
+}
+
+sync_state() {
+  local enabled="$1"
+  mkdir -p "$state_dir"
+  if [[ $enabled == "true" ]]; then
+    printf 'on\n' >"$state_file"
+  else
+    rm -f "$state_file"
+  fi
+  if command -v qs >/dev/null 2>&1; then
+    qs ipc call indicators refresh >/dev/null 2>&1 || true
+  fi
+}
+
+status_json() {
+  if is_dnd; then
+    printf '{"enabled":true,"tooltip":"Do Not Disturb enabled"}\n'
+  else
+    printf '{"enabled":false,"tooltip":"Notifications enabled"}\n'
+  fi
+}
+
+action="${1:-toggle}"
+
+case "$action" in
+  toggle)
+    if qs_notifications_available; then
+      res=$(qs ipc call notifications toggleDnd 2>/dev/null | tr -d '[:space:]"') || res=""
+      if [[ $res == "on" || $res == "true" ]]; then
+        sync_state true
+      else
+        sync_state false
+      fi
+    elif command -v dunstctl >/dev/null 2>&1; then
+      if dunst_is_paused; then
+        dunstctl set-paused false
+        sync_state false
+        notify-send -u low "Notifications" "Enabled" 2>/dev/null || true
+      else
+        dunstctl set-paused true
+        sync_state true
+      fi
+    fi
+    ;;
+  on)
+    if qs_notifications_available; then
+      qs ipc call notifications setDnd on >/dev/null 2>&1 || true
+      sync_state true
+    elif command -v dunstctl >/dev/null 2>&1; then
+      dunstctl set-paused true
+      sync_state true
+    fi
+    ;;
+  off)
+    if qs_notifications_available; then
+      qs ipc call notifications setDnd off >/dev/null 2>&1 || true
+      sync_state false
+    elif command -v dunstctl >/dev/null 2>&1; then
+      dunstctl set-paused false
+      sync_state false
+      notify-send -u low "Notifications" "Enabled" 2>/dev/null || true
+    fi
+    ;;
+  status | --status)
+    status_json
+    ;;
+  *)
+    echo "Usage: toggle-dnd [toggle|on|off|--status]" >&2
+    exit 2
+    ;;
+esac

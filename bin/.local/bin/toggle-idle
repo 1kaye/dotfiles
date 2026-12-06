@@ -1,0 +1,108 @@
+#!/bin/bash
+
+# Toggle idle locking via Quickshell idle service (with hypridle fallback).
+# Usage: toggle-idle [toggle|stay-awake|allow-idle|--status]
+
+set -euo pipefail
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/desktop/indicators"
+state_file="$state_dir/stay-awake"
+
+qs_idle_available() {
+  command -v qs >/dev/null 2>&1 && qs ipc call idle status >/dev/null 2>&1
+}
+
+qs_is_stay_awake() {
+  local raw
+  raw=$(qs ipc call idle status 2>/dev/null || true)
+  # Upstream idle service returns disabled/stay-awake when idle lock is inhibited.
+  if grep -qiE 'disabled|stay-awake|"enabled"[[:space:]]*:[[:space:]]*false|"inhibited"[[:space:]]*:[[:space:]]*true' <<<"$raw"; then
+    return 0
+  fi
+  [[ -f $state_file ]]
+}
+
+hypridle_is_stay_awake() {
+  ! pgrep -x hypridle >/dev/null 2>&1
+}
+
+is_stay_awake() {
+  if qs_idle_available; then
+    qs_is_stay_awake
+  else
+    hypridle_is_stay_awake
+  fi
+}
+
+status_json() {
+  if is_stay_awake; then
+    printf '{"enabled":true,"tooltip":"Idle lock disabled (Stay Awake)"}\n'
+  else
+    printf '{"enabled":false,"tooltip":"Idle lock active"}\n'
+  fi
+}
+
+action="${1:-toggle}"
+
+case "$action" in
+  status | --status)
+    status_json
+    exit 0
+    ;;
+  toggle)
+    if qs_idle_available; then
+      qs ipc call idle toggle >/dev/null 2>&1 || true
+      if is_stay_awake; then
+        mkdir -p "$state_dir" && touch "$state_file"
+        notify-send -u low "Idle Lock" "Disabled (Stay Awake)" 2>/dev/null || true
+      else
+        rm -f "$state_file"
+        notify-send -u low "Idle Lock" "Enabled" 2>/dev/null || true
+      fi
+    else
+      if hypridle_is_stay_awake; then
+        if command -v uwsm-app >/dev/null 2>&1; then
+          setsid -f uwsm-app -- hypridle </dev/null >/dev/null 2>&1
+        else
+          setsid -f hypridle </dev/null >/dev/null 2>&1
+        fi
+        rm -f "$state_file"
+        notify-send -u low "Idle Lock" "Enabled" 2>/dev/null || true
+      else
+        pkill -x hypridle 2>/dev/null || true
+        mkdir -p "$state_dir" && touch "$state_file"
+        notify-send -u low "Idle Lock" "Disabled (Stay Awake)" 2>/dev/null || true
+      fi
+    fi
+    ;;
+  stay-awake | awake | on | disable)
+    if qs_idle_available; then
+      qs ipc call idle disable >/dev/null 2>&1 || true
+    else
+      pkill -x hypridle 2>/dev/null || true
+    fi
+    mkdir -p "$state_dir" && touch "$state_file"
+    notify-send -u low "Idle Lock" "Disabled (Stay Awake)" 2>/dev/null || true
+    ;;
+  allow-idle | idle | off | enable)
+    if qs_idle_available; then
+      qs ipc call idle enable >/dev/null 2>&1 || true
+    elif ! pgrep -x hypridle >/dev/null 2>&1; then
+      if command -v uwsm-app >/dev/null 2>&1; then
+        setsid -f uwsm-app -- hypridle </dev/null >/dev/null 2>&1
+      else
+        setsid -f hypridle </dev/null >/dev/null 2>&1
+      fi
+    fi
+    rm -f "$state_file"
+    notify-send -u low "Idle Lock" "Enabled" 2>/dev/null || true
+    ;;
+  *)
+    echo "Usage: toggle-idle [toggle|stay-awake|allow-idle|--status]" >&2
+    exit 2
+    ;;
+esac
+
+if command -v qs >/dev/null 2>&1; then
+  qs ipc call indicators refresh >/dev/null 2>&1 || true
+fi

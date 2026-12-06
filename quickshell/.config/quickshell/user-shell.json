@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "idle": {
+    "screensaver": 150,
+    "lock": 300
+  },
+  "bar": {
+    "position": "top",
+    "background": "opaque",
+    "layout": {
+      "left": [
+        {
+          "id": "desktop.menu"
+        },
+        {
+          "id": "desktop.workspaces"
+        }
+      ],
+      "centerBegin": [
+        {
+          "id": "desktop.indicators"
+        }
+      ],
+      "center": [
+        {
+          "id": "desktop.clock",
+          "format": "ddd d MMM HH:mm",
+          "formatAlt": "d MMMM 'W'ww yyyy",
+          "verticalFormat": "HH\n—\nmm"
+        }
+      ],
+      "centerEnd": [],
+      "right": [
+        {
+          "id": "desktop.tray",
+          "pinned": [],
+          "hidden": []
+        },
+        {
+          "id": "desktop.bluetooth"
+        },
+        {
+          "id": "desktop.audio"
+        },
+        {
+          "id": "desktop.network"
+        },
+        {
+          "id": "desktop.monitor"
+        },
+        {
+          "id": "desktop.power"
+        }
+      ]
+    }
+  },
+  "plugins": []
+}
