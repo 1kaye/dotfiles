@@ -189,8 +189,6 @@ sudo install -Dm644 etc/sysctl.d/20-quiet-printk.conf \
   /etc/sysctl.d/20-quiet-printk.conf
 sudo sysctl --system
 
-visudo -cf etc/sudoers.d/10-pwfeedback \
-  && sudo install -Dm440 etc/sudoers.d/10-pwfeedback /etc/sudoers.d/10-pwfeedback
 sudo install -Dm755 usr/local/bin/desktop-sudo-passwordless /usr/local/bin/desktop-sudo-passwordless
 sudo install -Dm644 etc/tmpfiles.d/desktop-nopasswd-sudo.conf /etc/tmpfiles.d/desktop-nopasswd-sudo.conf
 ```

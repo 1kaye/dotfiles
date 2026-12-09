@@ -19,7 +19,6 @@ local bind = helpers.bind
 -- =============================================================================
 
 bind("SUPER + RETURN", "Terminal", actions.launch_terminal)
-bind("SUPER + SHIFT + RETURN", "Browser", app("brave-origin"))
 bind("SUPER + SHIFT + B", "Browser", app("brave-origin"))
 bind("SUPER + SHIFT + ALT + B", "Browser (private)", app("brave-origin --incognito"))
 bind("SUPER + SHIFT + F", "File manager", app("nautilus"))
@@ -49,7 +48,6 @@ bind("SUPER + CTRL + W", "Background switcher", "qs ipc call menu toggle backgro
 -- Window Management
 -- =============================================================================
 
-bind("SUPER + W", "Close window", hl.dsp.window.close())
 bind("SUPER + Q", "Close window", hl.dsp.window.close())
 bind("CTRL + ALT + DELETE", "Close all windows", "hypr-window-close-all")
 
@@ -92,13 +90,17 @@ bind("SUPER + SHIFT + code:21", "Expand window down", hl.dsp.window.resize({ x =
 
 bind("SUPER + ALT + code:20", "Expand window left a little", hl.dsp.window.resize({ x = -25, y = 0, relative = true }))
 bind("SUPER + ALT + code:21", "Shrink window left a little", hl.dsp.window.resize({ x = 25, y = 0, relative = true }))
-bind("SUPER + SHIFT + ALT + code:20", "Shrink window up a little", hl.dsp.window.resize({ x = 0, y = -25, relative = true }))
-bind("SUPER + SHIFT + ALT + code:21", "Expand window down a little", hl.dsp.window.resize({ x = 0, y = 25, relative = true }))
+bind("SUPER + SHIFT + ALT + code:20", "Shrink window up a little",
+  hl.dsp.window.resize({ x = 0, y = -25, relative = true }))
+bind("SUPER + SHIFT + ALT + code:21", "Expand window down a little",
+  hl.dsp.window.resize({ x = 0, y = 25, relative = true }))
 
 bind("SUPER + CTRL + code:20", "Expand window left a lot", hl.dsp.window.resize({ x = -300, y = 0, relative = true }))
 bind("SUPER + CTRL + code:21", "Shrink window left a lot", hl.dsp.window.resize({ x = 300, y = 0, relative = true }))
-bind("SUPER + CTRL + SHIFT + code:20", "Shrink window up a lot", hl.dsp.window.resize({ x = 0, y = -300, relative = true }))
-bind("SUPER + CTRL + SHIFT + code:21", "Expand window down a lot", hl.dsp.window.resize({ x = 0, y = 300, relative = true }))
+bind("SUPER + CTRL + SHIFT + code:20", "Shrink window up a lot",
+  hl.dsp.window.resize({ x = 0, y = -300, relative = true }))
+bind("SUPER + CTRL + SHIFT + code:21", "Expand window down a lot",
+  hl.dsp.window.resize({ x = 0, y = 300, relative = true }))
 
 bind("SUPER + mouse:272", "Move window", hl.dsp.window.drag(), { mouse = true })
 bind("SUPER + mouse:273", "Resize window", hl.dsp.window.resize(), { mouse = true })
@@ -132,7 +134,8 @@ bind("SUPER + SHIFT + CTRL + UP", "Move window to up monitor", workspaces.move_w
 bind("SUPER + SHIFT + CTRL + DOWN", "Move window to down monitor", workspaces.move_window_to_monitor("d"))
 
 bind("SUPER + S", "Toggle scratchpad", hl.dsp.workspace.toggle_special("scratchpad"))
-bind("SUPER + ALT + S", "Move window to scratchpad", hl.dsp.window.move({ workspace = "special:scratchpad", follow = false }))
+bind("SUPER + ALT + S", "Move window to scratchpad",
+  hl.dsp.window.move({ workspace = "special:scratchpad", follow = false }))
 
 -- =============================================================================
 -- Window Groups
@@ -154,7 +157,8 @@ bind("SUPER + ALT + mouse_down", "Next window in group", hl.dsp.group.next())
 bind("SUPER + ALT + mouse_up", "Previous window in group", hl.dsp.group.prev())
 
 for index = 1, 5 do
-  bind("SUPER + ALT + code:" .. tostring(index + 9), "Switch to group window " .. index, hl.dsp.group.active({ index = index }))
+  bind("SUPER + ALT + code:" .. tostring(index + 9), "Switch to group window " .. index,
+    hl.dsp.group.active({ index = index }))
 end
 
 -- =============================================================================
@@ -217,8 +221,10 @@ bind("XF86AudioMicMute", "Mute microphone", "wpctl set-mute @DEFAULT_AUDIO_SOURC
 
 bind("XF86MonBrightnessUp", "Brightness up", "display-brightness up", { locked = true, repeating = true })
 bind("XF86MonBrightnessDown", "Brightness down", "display-brightness down", { locked = true, repeating = true })
-bind("ALT + XF86MonBrightnessUp", "Brightness up precise", "display-brightness up-small", { locked = true, repeating = true })
-bind("ALT + XF86MonBrightnessDown", "Brightness down precise", "display-brightness down-small", { locked = true, repeating = true })
+bind("ALT + XF86MonBrightnessUp", "Brightness up precise", "display-brightness up-small",
+  { locked = true, repeating = true })
+bind("ALT + XF86MonBrightnessDown", "Brightness down precise", "display-brightness down-small",
+  { locked = true, repeating = true })
 bind("SHIFT + XF86MonBrightnessUp", "Brightness maximum", "display-brightness max", { locked = true, repeating = true })
 bind("SHIFT + XF86MonBrightnessDown", "Brightness minimum", "display-brightness min", { locked = true, repeating = true })
 
